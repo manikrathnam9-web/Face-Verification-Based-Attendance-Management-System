@@ -12,6 +12,7 @@ from app.face_engine import (
     DEFAULT_VERIFICATION_THRESHOLD,
     DEFAULT_MIN_MARGIN,
 )
+from app.demo_mode import demo_write_guard
 
 PROFILE_DIR = "data/enrollment"
 EMBEDDING_DIR = "data/embeddings"
@@ -436,6 +437,11 @@ def enroll_student(
     - Enforces single-face quality and duplicate-face screening (combining multi-image normalized embeddings).
     - Writes DB, JSON, NPY, and authorized portrait atomically with full rollback on error.
     """
+    # 0. Public Demo Mode Guard (read-only sandbox)
+    demo_blocked = demo_write_guard("student biometric enrollment")
+    if demo_blocked is not None:
+        return demo_blocked
+
     # 1. Metadata & Consent Validation
     if student_id is None or not isinstance(student_id, str):
         student_id = "" if student_id is None else str(student_id)
@@ -811,6 +817,9 @@ def update_student_details(
     actor_username: str = None,
 ) -> dict:
     """Update profile and optional academic metadata for an existing enrolled student safely."""
+    demo_blocked = demo_write_guard("student profile update")
+    if demo_blocked is not None:
+        return demo_blocked
     sid = str(student_id or "").strip()
     name_clean = " ".join(str(name or "").strip().split())
     dept_clean = " ".join(str(department or "").strip().split())
@@ -954,6 +963,9 @@ def set_student_active_status(student_id: str, active: bool) -> dict:
     Activate ('yes') or deactivate ('inactive') a student's biometric verification status.
     Preserves historical attendance records and avoids destructive deletion.
     """
+    demo_blocked = demo_write_guard("student status change")
+    if demo_blocked is not None:
+        return demo_blocked
     sid = str(student_id or "").strip()
     if not sid:
         return {"success": False, "message": "Student ID is required."}
@@ -1012,6 +1024,9 @@ def delete_student(student_id: str) -> dict:
     Safely delete a student ONLY when zero attendance records reference them.
     If attendance history exists, refuses deletion and recommends deactivation to preserve audit logs.
     """
+    demo_blocked = demo_write_guard("student deletion")
+    if demo_blocked is not None:
+        return demo_blocked
     sid = str(student_id or "").strip()
     if not sid or not STUDENT_ID_PATTERN.match(sid):
         return {"success": False, "message": "Invalid Student ID."}
@@ -1084,6 +1099,9 @@ def delete_student_biometrics(student_id: str, actor_username: str = None) -> di
     Retention / consent withdrawal workflow: removes face embedding (.npy) and photograph (.jpg)
     while retaining anonymized/historical student attendance records safely.
     """
+    demo_blocked = demo_write_guard("biometric template deletion")
+    if demo_blocked is not None:
+        return demo_blocked
     sid = str(student_id or "").strip()
     if not sid or not STUDENT_ID_PATTERN.match(sid):
         return {"success": False, "message": "Invalid Student ID."}

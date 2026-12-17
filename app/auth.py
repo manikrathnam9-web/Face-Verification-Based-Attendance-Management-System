@@ -26,6 +26,7 @@ import base64
 import textwrap
 from datetime import datetime
 import streamlit as st
+from app.demo_mode import demo_write_guard, is_public_demo_mode
 
 PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 if PROJECT_ROOT not in sys.path:
@@ -447,6 +448,9 @@ def create_user_account(
     """Create a new RBAC user account safely without overwriting existing users (admin only)."""
     if not has_permission(actor_role, "manage_users"):
         return {"success": False, "message": "Authorization denied: Only administrators can create users."}
+    demo_blocked = demo_write_guard("user account creation")
+    if demo_blocked is not None:
+        return demo_blocked
     init_auth_db()
 
     uname = str(username or "").strip().lower()
@@ -595,6 +599,9 @@ def set_user_active(username: str, is_active: bool, actor_role: str = "admin") -
     """Activate or deactivate a non-bootstrap user account (admin only)."""
     if not has_permission(actor_role, "manage_users"):
         return {"success": False, "message": "Authorization denied: Only administrators can modify user status."}
+    demo_blocked = demo_write_guard("user status modification")
+    if demo_blocked is not None:
+        return demo_blocked
     init_auth_db()
     uname = str(username or "").strip().lower()
     if uname == ADMIN_USERNAME and not is_active:
@@ -623,6 +630,9 @@ def update_user_password(username: str, new_password: str, actor_role: str = "ad
     """Reset password for an existing user account with strength validation (admin only)."""
     if not has_permission(actor_role, "manage_users"):
         return {"success": False, "message": "Authorization denied: Only administrators can reset passwords."}
+    demo_blocked = demo_write_guard("password reset")
+    if demo_blocked is not None:
+        return demo_blocked
     init_auth_db()
     uname = str(username or "").strip().lower()
     pw_ok, pw_msg = validate_password_strength(new_password)
@@ -650,6 +660,9 @@ def delete_user(username: str, actor_role: str = "admin") -> dict:
     """Delete a non-bootstrap user account (admin only)."""
     if not has_permission(actor_role, "manage_users"):
         return {"success": False, "message": "Authorization denied: Only administrators can delete users."}
+    demo_blocked = demo_write_guard("user account deletion")
+    if demo_blocked is not None:
+        return demo_blocked
     init_auth_db()
     uname = str(username or "").strip().lower()
     if uname in (ADMIN_USERNAME, KIOSK_USERNAME):

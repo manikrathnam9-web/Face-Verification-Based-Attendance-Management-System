@@ -30,6 +30,7 @@ if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
 from app.face_engine import face_engine, DEFAULT_VERIFICATION_THRESHOLD, DEFAULT_MIN_MARGIN
+from app.demo_mode import is_public_demo_mode, seed_synthetic_demo_dataset
 import app.attendance as attendance_mod
 from app.attendance import record_attendance, has_attended_today, create_database
 from app.enrollment import (
@@ -1194,6 +1195,13 @@ def render_main_dashboard():
         "Institutional Attendance & Classroom Command Center",
         "Real-time multi-classroom face recognition metrics, faculty assignments, camera health, and punctuality compliance.",
     )
+    if is_public_demo_mode():
+        seed_synthetic_demo_dataset(attendance_mod.DATABASE_PATH)
+        st.info(
+            "🌐 **Public Hosted Demo Mode (Read-Only Synthetic Sandbox):** Exploring synthetic classroom analytics. "
+            "Cloud hosting cannot access your local webcam, and biometric enrollment / database writes are disabled. "
+            "Use **Run Locally** on Windows for live webcam & RTSP classroom automation."
+        )
 
     if user_role == "admin":
         render_admin_infrastructure_kpis()

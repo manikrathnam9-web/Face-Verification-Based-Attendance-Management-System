@@ -1,0 +1,26 @@
+# Render Blueprint for KPRIT Face Verification-Based Attendance Management System (Public Demo Sandbox)
+# Deploy via Docker in Read-Only Synthetic Demo Mode with HTTPS managed by Render.
+services:
+  - type: web
+    name: kprit-smart-attendance-demo
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /_stcore/health
+    autoDeploy: false
+    envVars:
+      - key: PUBLIC_DEMO_MODE
+        value: "true"
+      - key: ATTENDANCE_DB_PATH
+        value: "/app/database/demo_attendance.db"
+      - key: SHOW_EVAL_CREDENTIALS
+        value: "false"
+      - key: SESSION_TIMEOUT_MINUTES
+        value: "20"
+      - key: ADMIN_PASSWORD
+        generateValue: true
+      - key: KIOSK_PASSWORD
+        generateValue: true
+      - key: DEMO_FACULTY_PASSWORD
+        sync: false
+      - key: DEMO_STUDENT_PASSWORD
+        sync: false

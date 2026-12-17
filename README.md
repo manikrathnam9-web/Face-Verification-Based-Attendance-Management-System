@@ -118,9 +118,15 @@ Manual classroom attendance wastes instructional time, is susceptible to proxy a
 - Standard x86_64 CPU (no GPU required)
 - Optional: Docker Desktop for containerized Nginx + Streamlit HTTPS deployment
 
-### Step 1 — Virtual Environment & Dependencies (Windows PowerShell)
+### Step 1 — Quick Windows Setup (`setup_project.bat`) or Manual Venv
+For Windows 10/11, see [RUN_LOCALLY.md](RUN_LOCALLY.md) or run the idempotent setup script:
 ```powershell
-cd Face_Verification_Attendance
+git clone https://github.com/manikrathnam9-web/Face-Verification-Based-Attendance-Management-System.git
+cd Face-Verification-Based-Attendance-Management-System
+.\setup_project.bat
+```
+Manual virtual environment setup:
+```powershell
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
@@ -149,10 +155,18 @@ InsightFace `buffalo_l` models initialize automatically on first inference into 
 
 | Mode | Command | Notes |
 | :--- | :--- | :--- |
+| **One-Click Windows HTTPS Launcher** | `.\start_project.bat` | Checks DB & webcam, prints `https://localhost:8501`, runs native HTTPS |
 | **Native Windows HTTPS (Recommended for Built-in/USB Webcam Demo)** | `.\.venv\Scripts\python.exe main.py --dashboard --https` | Opens `https://localhost:8501` with direct host `CAP_DSHOW` webcam access |
 | **Docker Compose + Nginx TLS (IP/RTSP & Network Deployment)** | `docker compose up -d --build` | Serves HTTPS on `https://localhost` (`443`) & redirects HTTP `80 -> 443` |
+| **Public Cloud Demo Sandbox (`PUBLIC_DEMO_MODE=true`)** | See [render.yaml](render.yaml) & [.env.demo.example](.env.demo.example) | Read-only synthetic dataset (`demo_attendance.db`); enrollment/writes disabled |
 | **Standalone HTTPS Server** | `.\.venv\Scripts\python.exe run_https.py` | Generates local TLS certs in `certs/` if missing |
 | **Interactive CLI Menu** | `.\.venv\Scripts\python.exe main.py` | Enroll, 1:1 verify, live kiosk, export |
+
+### Webcam Permissions, Default Passwords & Clean Shutdown
+- **Browser Local HTTPS Warning:** Click **Advanced -> Proceed to localhost (unsafe)** when opening self-signed `https://localhost:8501`.
+- **Windows Camera Privacy:** Ensure **Settings -> Privacy & security -> Camera -> Let desktop apps access your camera** is enabled and close other video apps (Teams/Zoom/Camera) before starting streams.
+- **Password Rotation:** Change placeholder `ADMIN_PASSWORD` / `KIOSK_PASSWORD` values in `.env` before first run and rotate user passwords via **User & RBAC Management**.
+- **Clean Shutdown:** Click **Stop Camera** (or **Close Session**) in the dashboard, then press `Ctrl+C` in the terminal. See [RUN_LOCALLY.md](RUN_LOCALLY.md) for full troubleshooting.
 
 ---
 

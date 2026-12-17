@@ -34,5 +34,5 @@ STOPSIGNAL SIGTERM
 HEALTHCHECK --interval=30s --timeout=10s --start-period=45s --retries=3 \
     CMD curl -f http://localhost:8501/_stcore/health || exit 1
 
-# Default command: launch Streamlit internally over HTTP behind Nginx TLS termination
-CMD ["streamlit", "run", "app/dashboard.py", "--server.port=8501", "--server.address=0.0.0.0", "--server.sslCertFile=", "--server.sslKeyFile="]
+# Default command: launch Streamlit internally over HTTP (honors cloud $PORT or 8501 behind Nginx TLS)
+CMD ["sh", "-c", "streamlit run app/dashboard.py --server.port=${PORT:-8501} --server.address=0.0.0.0 --server.sslCertFile= --server.sslKeyFile="]

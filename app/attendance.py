@@ -4,6 +4,7 @@ import sqlite3
 from datetime import datetime
 
 from database.academic_schema import ensure_academic_schema
+from app.demo_mode import demo_write_guard
 
 # Database path configuration
 DATABASE_DIR = "database"
@@ -320,6 +321,10 @@ def record_attendance(
       enforcing unique (student_id, session_id) so students can attend multiple classes per day.
     - Rejects REJECTED / UNCERTAIN / FAILED checks from creating attendance rows.
     """
+    demo_blocked = demo_write_guard("attendance recording")
+    if demo_blocked is not None:
+        return demo_blocked
+
     status_norm = str(verification_status or "").strip().upper()
     session_clean = str(session_id).strip() if session_id is not None and str(session_id).strip() else None
 

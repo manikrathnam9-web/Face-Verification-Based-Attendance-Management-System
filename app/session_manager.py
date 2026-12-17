@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 
 import app.attendance as attendance
 import app.academic_manager as academic
+from app.demo_mode import demo_write_guard
 
 DAYS_OF_WEEK = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 TIME_PATTERN = re.compile(r"^\d{2}:\d{2}(:\d{2})?$")
@@ -214,6 +215,9 @@ def start_attendance_session(
     role = _clean(actor_role).lower()
     if role not in ("admin", "faculty"):
         return {"success": False, "message": "Access denied: Only faculty or administrators may start sessions."}
+    demo_blocked = demo_write_guard("start attendance session")
+    if demo_blocked is not None:
+        return demo_blocked
 
     cid = _clean(classroom_id).upper()
     sid = _clean(subject_id).upper()
@@ -556,6 +560,9 @@ def review_uncertain_event(
     actor_role: str = "faculty",
 ) -> dict:
     """Resolve a PENDING UNCERTAIN recognition event via faculty approval or dismissal."""
+    demo_blocked = demo_write_guard("uncertain recognition review")
+    if demo_blocked is not None:
+        return demo_blocked
     role = _clean(actor_role).lower()
     if role not in ("admin", "faculty"):
         return {"success": False, "message": "Access denied: Only faculty or admin can review uncertain events."}
@@ -643,6 +650,9 @@ def apply_manual_attendance_correction(
     Create or update a student's attendance status in a session with a mandatory
     reason and full audit record in attendance_corrections.
     """
+    demo_blocked = demo_write_guard("manual attendance correction")
+    if demo_blocked is not None:
+        return demo_blocked
     role = _clean(actor_role).lower()
     if role not in ("admin", "faculty"):
         return {"success": False, "message": "Access denied: Only faculty or admin can correct attendance."}
@@ -738,6 +748,9 @@ def close_attendance_session(session_id: str, closed_by: str = "admin", actor_ro
     """
     Close an ACTIVE session and finalize all unrecognized eligible cohort students as ABSENT.
     """
+    demo_blocked = demo_write_guard("close attendance session")
+    if demo_blocked is not None:
+        return demo_blocked
     role = _clean(actor_role).lower()
     if role not in ("admin", "faculty"):
         return {"success": False, "message": "Access denied: Only faculty or admin can close sessions."}
