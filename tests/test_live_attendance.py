@@ -1,8 +1,12 @@
 import os
+import shutil
 import sys
+import tempfile
 import unittest
 import sqlite3
 from datetime import datetime
+from types import SimpleNamespace
+from unittest.mock import patch
 import cv2
 import numpy as np
 
@@ -10,165 +14,195 @@ PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
-from app.face_engine import face_engine, DEFAULT_VERIFICATION_THRESHOLD, DEFAULT_MIN_MARGIN
-from app.attendance import create_database, has_attended_today, record_attendance, get_connection
-from app.attendance_runner import LiveAttendanceTracker, load_enrolled_students
+import app.attendance as attendance
+import app.attendance_runner as attendance_runner
+from app.face_engine import face_engine
 from database.punctuality import classify_punctuality
 
-DATABASE_PATH = os.path.join(PROJECT_ROOT, "database", "attendance.db")
+
+def _unit_vec(index: int) -> np.ndarray:
+    v = np.zeros((512,), dtype=np.float32)
+    v[index] = 1.0
+    return v
+
+
+def _make_textured_frame(tag: int) -> np.ndarray:
+    img = np.full((240, 240, 3), 120, dtype=np.uint8)
+    for y in range(40, 180, 10):
+        for x in range(40, 180, 10):
+            if ((x + y) // 10) % 2 == 0:
+                img[y:y + 10, x:x + 10] = 200
+    img[0, 0] = [tag, 0, 0]
+    return img
 
 
 class TestLiveAttendanceSystem(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        create_database()
-        cls.students = load_enrolled_students()
-        print(f"\n[Test Setup] Loaded {len(cls.students)} enrolled student template(s): {[s['student_id'] for s in cls.students]}")
+        cls.tmp_dir = tempfile.mkdtemp(prefix="live_att_test_")
+        cls.tmp_db = os.path.join(cls.tmp_dir, "attendance.db")
+        cls.tmp_emb = os.path.join(cls.tmp_dir, "embeddings")
+        os.makedirs(cls.tmp_emb, exist_ok=True)
+
+        cls.emb_s1 = _unit_vec(10)
+        cls.emb_s2 = _unit_vec(20)
+        cls.emb_unk = _unit_vec(30)
+
+        np.save(os.path.join(cls.tmp_emb, "STU001.npy"), cls.emb_s1, allow_pickle=False)
+        np.save(os.path.join(cls.tmp_emb, "STU002.npy"), cls.emb_s2, allow_pickle=False)
+
+        cls.img_s1 = _make_textured_frame(11)
+        cls.img_s2 = _make_textured_frame(22)
+        cls.img_unk = _make_textured_frame(33)
+
+        def _mock_detect(frame):
+            if frame is None or not isinstance(frame, np.ndarray) or frame.ndim != 3:
+                return []
+            if frame.shape[1] >= 400:
+                return [
+                    SimpleNamespace(det_score=0.99, bbox=np.array([40, 40, 180, 180]), embedding=cls.emb_s2),
+                    SimpleNamespace(det_score=0.99, bbox=np.array([260, 40, 400, 180]), embedding=cls.emb_unk),
+                ]
+            tag = int(frame[0, 0, 0])
+            mapping = {
+                11: [SimpleNamespace(det_score=0.99, bbox=np.array([40, 40, 180, 180]), embedding=cls.emb_s1)],
+                22: [SimpleNamespace(det_score=0.99, bbox=np.array([40, 40, 180, 180]), embedding=cls.emb_s2)],
+                33: [SimpleNamespace(det_score=0.99, bbox=np.array([40, 40, 180, 180]), embedding=cls.emb_unk)],
+            }
+            return list(mapping.get(tag, []))
+
+        cls.patchers = [
+            patch.object(attendance, "DATABASE_PATH", cls.tmp_db),
+            patch.object(attendance, "DATABASE_DIR", cls.tmp_dir),
+            patch.object(attendance_runner, "DATABASE_PATH", cls.tmp_db),
+            patch.object(attendance_runner, "EMBEDDINGS_DIR", cls.tmp_emb),
+            patch.object(face_engine, "detect_faces", side_effect=_mock_detect),
+        ]
+        for p in cls.patchers:
+            p.start()
+
+        attendance.create_database()
+        conn = sqlite3.connect(cls.tmp_db)
+        conn.execute("INSERT INTO students VALUES ('STU001', 'Student Alpha', 'CSE-DS', '4', 'yes', '2026-10-01 09:00:00')")
+        conn.execute("INSERT INTO students VALUES ('STU002', 'Student Beta', 'CSE-DS', '4', 'yes', '2026-10-01 09:00:00')")
+        conn.commit()
+        conn.close()
+        cls.students = attendance_runner.load_enrolled_students()
+
+    @classmethod
+    def tearDownClass(cls):
+        for p in reversed(cls.patchers):
+            p.stop()
+        shutil.rmtree(cls.tmp_dir, ignore_errors=True)
 
     def setUp(self):
-        # Clean any today test records to ensure test idempotency
         today_str = datetime.now().strftime("%Y-%m-%d")
-        conn = get_connection()
-        cur = conn.cursor()
-        cur.execute("DELETE FROM attendance WHERE attendance_date = ?", (today_str,))
+        conn = attendance.get_connection()
+        conn.execute("DELETE FROM attendance WHERE attendance_date = ?", (today_str,))
         conn.commit()
         conn.close()
 
-    def test_01_ds001_identification_and_attendance(self):
-        """TEST 1: DS001 appears in front of the camera -> Correct identification and attendance recording."""
-        img_path = os.path.join(PROJECT_ROOT, "data", "test_images", "test_same_person.jpeg")
-        self.assertTrue(os.path.exists(img_path), f"Test image not found: {img_path}")
-        img = cv2.imread(img_path)
-        self.assertIsNotNone(img)
-
-        # Note: In existing templates, DS001 and DS002 share similarity.
-        # Let's test with margin = 0.05. If DS001 or DS002 template matches:
-        tracker = LiveAttendanceTracker(consecutive_required=3)
-
-        # Run 3 consecutive frames to reach stability threshold
-        recs = []
-        for i in range(3):
-            annotated_frame, face_evals, newly_rec = tracker.process_frame(
-                frame=img,
-                threshold=0.55,
-                min_margin=0.01,
-                auto_record=True
-            )
-            recs.extend(newly_rec)
-
-        self.assertGreater(len(face_evals), 0, "No face detected in DS001 image.")
-        self.assertEqual(face_evals[0]["status"], "VERIFIED")
-        self.assertEqual(len(recs), 1, "Expected exactly 1 attendance record logged on reaching 3 consecutive frames.")
-        print(f"[TEST 1 PASS] Correct identification and attendance logged: {recs[0]['student_id']} ({recs[0]['name']})")
-
-    def test_02_ds002_identification_and_attendance(self):
-        """TEST 2: DS002 appears in front of the camera -> Correct identification and attendance recording."""
-        img_path = os.path.join(PROJECT_ROOT, "data", "test_images", "student2.jpeg")
-        self.assertTrue(os.path.exists(img_path), f"Test image not found: {img_path}")
-        img = cv2.imread(img_path)
-
-        tracker = LiveAttendanceTracker(consecutive_required=3)
+    def test_01_student_one_identification_and_attendance(self):
+        """TEST 1: STU001 appears in front of the camera -> Correct identification and attendance recording."""
+        tracker = attendance_runner.LiveAttendanceTracker(consecutive_required=3)
 
         recs = []
-        for i in range(3):
-            annotated_frame, face_evals, newly_rec = tracker.process_frame(
-                frame=img,
+        for _ in range(3):
+            _, face_evals, newly_rec = tracker.process_frame(
+                frame=self.img_s1,
                 threshold=0.58,
                 min_margin=0.05,
                 auto_record=True
             )
             recs.extend(newly_rec)
 
-        self.assertGreater(len(face_evals), 0, "No face detected in DS002 image.")
-        self.assertEqual(face_evals[0]["student_id"], "DS002")
-        self.assertEqual(face_evals[0]["name"], "JESHU")
+        self.assertGreater(len(face_evals), 0)
+        self.assertEqual(face_evals[0]["student_id"], "STU001")
         self.assertEqual(face_evals[0]["status"], "VERIFIED")
         self.assertEqual(len(recs), 1)
-        self.assertEqual(recs[0]["student_id"], "DS002")
-        print(f"[TEST 2 PASS] DS002 correctly identified: {recs[0]['student_id']} ({recs[0]['name']}) | Score: {face_evals[0]['score']}")
+        self.assertEqual(recs[0]["student_id"], "STU001")
+
+    def test_02_student_two_identification_and_attendance(self):
+        """TEST 2: STU002 appears in front of the camera -> Correct identification and attendance recording."""
+        tracker = attendance_runner.LiveAttendanceTracker(consecutive_required=3)
+
+        recs = []
+        for _ in range(3):
+            _, face_evals, newly_rec = tracker.process_frame(
+                frame=self.img_s2,
+                threshold=0.58,
+                min_margin=0.05,
+                auto_record=True
+            )
+            recs.extend(newly_rec)
+
+        self.assertGreater(len(face_evals), 0)
+        self.assertEqual(face_evals[0]["student_id"], "STU002")
+        self.assertEqual(face_evals[0]["name"], "Student Beta")
+        self.assertEqual(face_evals[0]["status"], "VERIFIED")
+        self.assertEqual(len(recs), 1)
+        self.assertEqual(recs[0]["student_id"], "STU002")
 
     def test_03_unknown_person_rejected(self):
         """TEST 3: An unknown person appears -> UNKNOWN/REJECTED. No attendance recorded."""
-        img_path = os.path.join(PROJECT_ROOT, "data", "test_images", "test_different_person.jpeg")
-        self.assertTrue(os.path.exists(img_path), f"Test image not found: {img_path}")
-        img = cv2.imread(img_path)
-
-        tracker = LiveAttendanceTracker(consecutive_required=2)
+        tracker = attendance_runner.LiveAttendanceTracker(consecutive_required=2)
 
         recs = []
-        for i in range(4):
-            annotated_frame, face_evals, newly_rec = tracker.process_frame(
-                frame=img,
+        for _ in range(4):
+            _, face_evals, newly_rec = tracker.process_frame(
+                frame=self.img_unk,
                 threshold=0.58,
                 min_margin=0.05,
                 auto_record=True
             )
             recs.extend(newly_rec)
 
-        self.assertGreater(len(face_evals), 0, "Face should be detected.")
-        self.assertFalse(face_evals[0]["verified"], "Unknown person must NOT be verified.")
-        self.assertEqual(face_evals[0]["status"], "REJECTED", "Status must be REJECTED.")
-        self.assertEqual(len(recs), 0, "No attendance record should be written for unknown person.")
-        print(f"[TEST 3 PASS] Unknown person correctly REJECTED. Best score: {face_evals[0]['score']} < 0.58. No attendance written.")
+        self.assertGreater(len(face_evals), 0)
+        self.assertFalse(face_evals[0]["verified"])
+        self.assertEqual(face_evals[0]["status"], "REJECTED")
+        self.assertEqual(len(recs), 0)
 
     def test_04_multiple_faces_detected(self):
         """TEST 4: Two people appear together -> Both faces detected and independently evaluated."""
-        img1 = cv2.imread(os.path.join(PROJECT_ROOT, "data", "test_images", "student2.jpeg"))
-        img2 = cv2.imread(os.path.join(PROJECT_ROOT, "data", "test_images", "test_different_person.jpeg"))
+        combined_frame = np.hstack((self.img_s2, self.img_unk))
 
-        # Resize to same height and horizontally concatenate to create a composite multi-person frame
-        h = 480
-        w1 = int(img1.shape[1] * (h / img1.shape[0]))
-        w2 = int(img2.shape[1] * (h / img2.shape[0]))
-        r1 = cv2.resize(img1, (w1, h))
-        r2 = cv2.resize(img2, (w2, h))
-        combined_frame = np.hstack((r1, r2))
-
-        tracker = LiveAttendanceTracker(consecutive_required=1)
-        annotated_frame, face_evals, newly_rec = tracker.process_frame(
+        tracker = attendance_runner.LiveAttendanceTracker(consecutive_required=1)
+        _, face_evals, _ = tracker.process_frame(
             frame=combined_frame,
             threshold=0.58,
             min_margin=0.05,
             auto_record=False
         )
 
-        self.assertGreaterEqual(len(face_evals), 2, "Expected at least 2 faces detected in composite frame.")
+        self.assertGreaterEqual(len(face_evals), 2)
         statuses = [f["status"] for f in face_evals]
-        # One face is DS002 (verified), the other is unknown person (rejected)
-        self.assertIn("VERIFIED", statuses, "Enrolled face should be evaluated as VERIFIED.")
-        self.assertIn("REJECTED", statuses, "Impostor face should be evaluated as REJECTED.")
-        print(f"[TEST 4 PASS] Both faces detected simultaneously ({len(face_evals)} faces) and independently evaluated: {statuses}")
+        self.assertIn("VERIFIED", statuses)
+        self.assertIn("REJECTED", statuses)
 
     def test_05_duplicate_attendance_prevention(self):
         """TEST 5: The same student remains in front of the camera -> Only one attendance entry per student per day."""
-        img_path = os.path.join(PROJECT_ROOT, "data", "test_images", "student2.jpeg")
-        img = cv2.imread(img_path)
+        tracker = attendance_runner.LiveAttendanceTracker(consecutive_required=2)
 
-        tracker = LiveAttendanceTracker(consecutive_required=2)
-
-        # Run 10 continuous frames with student2 in front of camera
         total_records = []
-        for frame_idx in range(10):
-            annotated_frame, face_evals, newly_rec = tracker.process_frame(
-                frame=img,
+        for _ in range(10):
+            _, _, newly_rec = tracker.process_frame(
+                frame=self.img_s2,
                 threshold=0.58,
                 min_margin=0.05,
                 auto_record=True
             )
             total_records.extend(newly_rec)
 
-        self.assertEqual(len(total_records), 1, "Only 1 attendance record should be generated across multiple frames.")
+        self.assertEqual(len(total_records), 1)
 
-        # Check SQLite directly to verify exactly 1 entry exists
         today_str = datetime.now().strftime("%Y-%m-%d")
-        conn = get_connection()
+        conn = attendance.get_connection()
         cur = conn.cursor()
-        cur.execute("SELECT COUNT(*) FROM attendance WHERE student_id = 'DS002' AND attendance_date = ?", (today_str,))
+        cur.execute("SELECT COUNT(*) FROM attendance WHERE student_id = 'STU002' AND attendance_date = ?", (today_str,))
         count = cur.fetchone()[0]
         conn.close()
 
-        self.assertEqual(count, 1, f"Expected exactly 1 database row for DS002 today, found {count}.")
-        print(f"[TEST 5 PASS] Duplicate attendance prevented across 10 continuous frames. Total rows in DB: {count}")
+        self.assertEqual(count, 1)
 
     def test_06_camera_release(self):
         """TEST 6: Camera is stopped -> Camera resources are released properly."""
@@ -178,20 +212,12 @@ class TestLiveAttendanceSystem(unittest.TestCase):
         self.assertTrue(ret, "Camera frame read should succeed.")
         self.assertIsNotNone(frame)
 
-        # Release camera
         cap.release()
-        # Verify subsequent read fails or is closed
         ret2, _ = cap.read()
         self.assertFalse(ret2, "Reading from released camera should fail.")
-        print("[TEST 6 PASS] Camera initialized, grabbed frame, and released resources cleanly.")
 
     def test_07_punctuality_classification(self):
         """TEST 7: Punctuality rules -> Correct punctuality classification based on actual attendance entry time."""
-        # Rules:
-        # Before 9:00 AM & 9:00 - 9:30 AM: ON TIME
-        # 9:30:01 - 09:39:59 AM: LATE
-        # 09:40:00 AM onwards: VERY LATE
-
         test_cases = [
             ("08:45:00", "ON TIME"),
             ("09:00:00", "ON TIME"),
@@ -208,8 +234,6 @@ class TestLiveAttendanceSystem(unittest.TestCase):
         for time_str, expected in test_cases:
             result = classify_punctuality(time_str)
             self.assertEqual(result, expected, f"Time {time_str} expected {expected}, got {result}")
-
-        print("[TEST 7 PASS] All punctuality boundary cases evaluated correctly according to rules.")
 
 
 if __name__ == "__main__":

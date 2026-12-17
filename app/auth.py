@@ -15,6 +15,10 @@ if sys.platform == "win32":
     except Exception:
         pass
 
+import re
+import html
+import time
+import threading
 import sqlite3
 import hashlib
 import secrets
@@ -27,7 +31,6 @@ PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
-DATABASE_PATH = os.path.join(PROJECT_ROOT, "database", "attendance.db")
 LOGO_PATH = os.path.join(PROJECT_ROOT, "assets", "kprit_logo.png")
 
 # Iterations for PBKDF2
@@ -57,6 +60,7 @@ def load_dotenv_if_exists(dotenv_path: str = None) -> None:
 
 # Automatically load local .env if present
 load_dotenv_if_exists()
+DATABASE_PATH = os.getenv("ATTENDANCE_DB_PATH") or os.path.join(PROJECT_ROOT, "database", "attendance.db")
 
 
 class AuthenticationConfigurationError(RuntimeError):
@@ -71,7 +75,6 @@ def get_required_credentials() -> tuple[str, str]:
     Never provides hardcoded fallback passwords.
     Returns: (admin_password, kiosk_password)
     """
-    load_dotenv_if_exists()
     admin_pw = os.getenv("ADMIN_PASSWORD")
     kiosk_pw = os.getenv("KIOSK_PASSWORD")
 
@@ -98,11 +101,138 @@ SHOW_EVAL_CREDENTIALS = os.getenv("SHOW_EVAL_CREDENTIALS", "false").strip().lowe
 ADMIN_USERNAME = os.getenv("ADMIN_USERNAME", "admin").strip().lower()
 KIOSK_USERNAME = os.getenv("KIOSK_USERNAME", "kiosk").strip().lower()
 
+# RBAC Roles & Permissions
+VALID_ROLES = ("admin", "faculty", "kiosk", "student")
+USERNAME_PATTERN = re.compile(r"^[a-zA-Z0-9_.-]{3,32}$")
+
+ROLE_PERMISSIONS = {
+    "admin": frozenset({
+        "view_dashboard",
+        "live_attendance",
+        "view_students",
+        "enroll_students",
+        "edit_students",
+        "deactivate_students",
+        "delete_students",
+        "manage_users",
+        "view_attendance_history",
+        "export_reports",
+        "view_punctuality",
+        "view_system_info",
+    }),
+    "faculty": frozenset({
+        "view_dashboard",
+        "live_attendance",
+        "view_students",
+        "view_attendance_history",
+        "export_reports",
+        "view_punctuality",
+        "view_system_info",
+    }),
+    "kiosk": frozenset({
+        "live_attendance",
+    }),
+    "student": frozenset({
+        "view_personal_attendance",
+    }),
+}
+
+# Login brute-force protection
+MAX_LOGIN_ATTEMPTS = 5
+LOCKOUT_SECONDS = 60
+_LOGIN_ATTEMPT_LOCK = threading.Lock()
+_FAILED_LOGIN_STATE = {}  # username -> {"count": int, "locked_until": float}
+
+
+def has_permission(role: str, permission: str) -> bool:
+    """Check whether a role grants the specified permission."""
+    perms = ROLE_PERMISSIONS.get(str(role or "").strip().lower(), frozenset())
+    return permission in perms
+
+
+def get_allowed_nav_options(role: str) -> list[str]:
+    """Return navigation options permitted for the authenticated role."""
+    r = str(role or "").strip().lower()
+    if r == "kiosk":
+        return ["📸 Live Attendance & Verification"]
+    if r == "student":
+        return ["🎓 My Attendance Portal"]
+    if r in ("admin", "faculty"):
+        return [
+            "📊 Dashboard",
+            "📸 Live Attendance & Verification",
+            "👥 Student Management",
+            "📋 Attendance History",
+            "⏰ Punctuality Analytics",
+            "ℹ️ System Information",
+        ]
+    return []
+
+
+def clear_login_attempts(username: str = None) -> None:
+    """Clear login rate-limit state for one user or all users."""
+    with _LOGIN_ATTEMPT_LOCK:
+        if username is None:
+            _FAILED_LOGIN_STATE.clear()
+        else:
+            _FAILED_LOGIN_STATE.pop(str(username).strip().lower(), None)
+
+
+def get_login_lockout_remaining(username: str) -> int:
+    """Return remaining lockout seconds for username (0 if not locked)."""
+    uname = str(username or "").strip().lower()
+    if not uname:
+        return 0
+    now = time.time()
+    with _LOGIN_ATTEMPT_LOCK:
+        entry = _FAILED_LOGIN_STATE.get(uname)
+        if not entry:
+            return 0
+        locked_until = entry.get("locked_until", 0.0)
+        if locked_until > now:
+            return int(locked_until - now) + 1
+        if locked_until > 0.0:
+            _FAILED_LOGIN_STATE.pop(uname, None)
+        return 0
+
+
+def _record_failed_login(username: str) -> int:
+    """Record a failed login attempt and return lockout seconds if triggered."""
+    uname = str(username or "").strip().lower()
+    if not uname:
+        return 0
+    now = time.time()
+    with _LOGIN_ATTEMPT_LOCK:
+        entry = _FAILED_LOGIN_STATE.get(uname, {"count": 0, "locked_until": 0.0})
+        if entry.get("locked_until", 0.0) > now:
+            return int(entry["locked_until"] - now) + 1
+        count = entry.get("count", 0) + 1
+        if count >= MAX_LOGIN_ATTEMPTS:
+            locked_until = now + LOCKOUT_SECONDS
+            _FAILED_LOGIN_STATE[uname] = {"count": 0, "locked_until": locked_until}
+            return LOCKOUT_SECONDS
+        _FAILED_LOGIN_STATE[uname] = {"count": count, "locked_until": 0.0}
+        return 0
+
+
+def validate_password_strength(password: str) -> tuple[bool, str]:
+    """Validate password complexity for user-managed accounts."""
+    if not isinstance(password, str) or len(password) < 8:
+        return False, "Password must be at least 8 characters long."
+    if not any(c.isalpha() for c in password):
+        return False, "Password must include at least one letter."
+    if not any(c.isdigit() or not c.isalnum() for c in password):
+        return False, "Password must include at least one digit or special character."
+    return True, "Password meets policy requirements."
+
 
 def get_db_connection():
-    """Returns a SQLite connection to attendance.db."""
-    os.makedirs(os.path.dirname(DATABASE_PATH), exist_ok=True)
-    return sqlite3.connect(DATABASE_PATH)
+    """Returns a SQLite connection to attendance.db with foreign keys enabled."""
+    db_dir = os.path.dirname(DATABASE_PATH) or "."
+    os.makedirs(db_dir, exist_ok=True)
+    conn = sqlite3.connect(DATABASE_PATH, timeout=10.0)
+    conn.execute("PRAGMA foreign_keys = ON")
+    return conn
 
 
 def hash_password(password: str, salt: str = None) -> tuple:
@@ -122,14 +252,8 @@ def hash_password(password: str, salt: str = None) -> tuple:
     return hash_bytes.hex(), salt
 
 
-def init_auth_db():
-    """Initializes the users table and seeds or synchronizes accounts exclusively from environment variables."""
-    load_dotenv_if_exists()
-    admin_password, kiosk_password = get_required_credentials()
-
-    conn = get_db_connection()
-    cur = conn.cursor()
-
+def _ensure_users_schema(cur) -> None:
+    """Create users table if missing and safely add RBAC/activation columns if needed."""
     cur.execute("""
         CREATE TABLE IF NOT EXISTS users (
             username TEXT PRIMARY KEY,
@@ -140,104 +264,423 @@ def init_auth_db():
             created_at TEXT NOT NULL
         )
     """)
+    cur.execute("PRAGMA table_info(users)")
+    existing_cols = {row[1] for row in cur.fetchall()}
+    if "is_active" not in existing_cols:
+        cur.execute("ALTER TABLE users ADD COLUMN is_active INTEGER NOT NULL DEFAULT 1")
+    if "linked_student_id" not in existing_cols:
+        cur.execute("ALTER TABLE users ADD COLUMN linked_student_id TEXT DEFAULT NULL")
 
-    created_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS auth_audit_logs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            event_time TEXT NOT NULL,
+            username TEXT NOT NULL,
+            event_type TEXT NOT NULL,
+            role TEXT,
+            details TEXT
+        )
+    """)
 
-    # 1. Admin Account (Faculty / Management)
-    admin_hash, admin_salt = hash_password(admin_password)
-    cur.execute("SELECT COUNT(*) FROM users WHERE username = ?", (ADMIN_USERNAME,))
-    if cur.fetchone()[0] == 0:
+
+def log_auth_event(username: str, event_type: str, role: str = None, details: str = "") -> None:
+    """Record a non-sensitive security/RBAC audit event in SQLite."""
+    conn = None
+    try:
+        conn = get_db_connection()
+        cur = conn.cursor()
+        _ensure_users_schema(cur)
         cur.execute("""
-            INSERT INTO users (username, password_hash, salt, role, full_name, created_at)
-            VALUES (?, ?, ?, ?, ?, ?)
-        """, (ADMIN_USERNAME, admin_hash, admin_salt, "admin", "KPRIT Administrator", created_at))
+            INSERT INTO auth_audit_logs (event_time, username, event_type, role, details)
+            VALUES (?, ?, ?, ?, ?)
+        """, (
+            datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            str(username or "unknown").strip().lower(),
+            str(event_type).strip().upper(),
+            str(role).strip().lower() if role else None,
+            str(details or "")[:250],
+        ))
+        conn.commit()
+    except sqlite3.Error:
+        pass
+    finally:
+        if conn is not None:
+            conn.close()
+
+
+def get_auth_audit_logs(limit: int = 100, actor_role: str = "admin") -> list[dict]:
+    """Return recent security audit logs (admin only)."""
+    if not has_permission(actor_role, "manage_users"):
+        return []
+    init_auth_db()
+    conn = get_db_connection()
+    try:
+        cur = conn.cursor()
+        cur.execute("""
+            SELECT id, event_time, username, event_type, role, details
+            FROM auth_audit_logs
+            ORDER BY id DESC
+            LIMIT ?
+        """, (max(1, int(limit)),))
+        return [
+            {
+                "id": r[0],
+                "event_time": r[1],
+                "username": r[2],
+                "event_type": r[3],
+                "role": r[4],
+                "details": r[5],
+            }
+            for r in cur.fetchall()
+        ]
+    finally:
+        conn.close()
+
+
+def _sync_env_bootstrap_account(cur, uname: str, raw_pw: str, role: str, full_name: str, created_at: str) -> None:
+    """Insert or sync env-configured bootstrap account only when hash differs."""
+    cur.execute("SELECT password_hash, salt FROM users WHERE username = ?", (uname,))
+    row = cur.fetchone()
+    if row is None:
+        p_hash, p_salt = hash_password(raw_pw)
+        cur.execute("""
+            INSERT INTO users (username, password_hash, salt, role, full_name, created_at, is_active)
+            VALUES (?, ?, ?, ?, ?, ?, 1)
+        """, (uname, p_hash, p_salt, role, full_name, created_at))
     else:
-        cur.execute("""
-            UPDATE users
-            SET password_hash = ?, salt = ?
-            WHERE username = ?
-        """, (admin_hash, admin_salt, ADMIN_USERNAME))
+        stored_hash, stored_salt = row
+        check_hash, _ = hash_password(raw_pw, stored_salt)
+        if not secrets.compare_digest(stored_hash, check_hash):
+            new_hash, new_salt = hash_password(raw_pw)
+            cur.execute("""
+                UPDATE users
+                SET password_hash = ?, salt = ?, is_active = 1
+                WHERE username = ?
+            """, (new_hash, new_salt, uname))
 
-    # 2. Campus Kiosk Account (Restricted Attendance Station)
-    kiosk_hash, kiosk_salt = hash_password(kiosk_password)
-    cur.execute("SELECT COUNT(*) FROM users WHERE username = ?", (KIOSK_USERNAME,))
-    if cur.fetchone()[0] == 0:
-        cur.execute("""
-            INSERT INTO users (username, password_hash, salt, role, full_name, created_at)
-            VALUES (?, ?, ?, ?, ?, ?)
-        """, (KIOSK_USERNAME, kiosk_hash, kiosk_salt, "kiosk", "Campus Attendance Kiosk", created_at))
-    else:
-        cur.execute("""
-            UPDATE users
-            SET password_hash = ?, salt = ?
-            WHERE username = ?
-        """, (kiosk_hash, kiosk_salt, KIOSK_USERNAME))
 
-    conn.commit()
-    conn.close()
+def init_auth_db():
+    """Initializes the users table and seeds or synchronizes accounts exclusively from environment variables."""
+    admin_password, kiosk_password = get_required_credentials()
+
+    conn = get_db_connection()
+    try:
+        cur = conn.cursor()
+        _ensure_users_schema(cur)
+
+        created_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        _sync_env_bootstrap_account(cur, ADMIN_USERNAME, admin_password, "admin", "KPRIT Administrator", created_at)
+        _sync_env_bootstrap_account(cur, KIOSK_USERNAME, kiosk_password, "kiosk", "Campus Attendance Kiosk", created_at)
+
+        conn.commit()
+    finally:
+        conn.close()
 
 
 def verify_user(username: str, password: str) -> dict:
     """
-    Verifies user credentials against SQLite user registry.
-    Returns user profile dict if valid, else None.
+    Verifies user credentials against SQLite user registry with rate-limiting and active status checks.
+    Returns user profile dict if valid (without password_hash or salt), else None.
     """
     init_auth_db()
-    conn = get_db_connection()
-    cur = conn.cursor()
-
-    cur.execute("""
-        SELECT username, password_hash, salt, role, full_name
-        FROM users
-        WHERE username = ?
-    """, (username.strip().lower(),))
-
-    user = cur.fetchone()
-    conn.close()
-
-    if not user:
+    if not username or not password:
         return None
 
-    u_name, stored_hash, salt, role, full_name = user
+    uname = str(username).strip().lower()
+    if get_login_lockout_remaining(uname) > 0:
+        return None
+
+    conn = get_db_connection()
+    try:
+        cur = conn.cursor()
+        cur.execute("""
+            SELECT username, password_hash, salt, role, full_name, is_active, linked_student_id
+            FROM users
+            WHERE username = ?
+        """, (uname,))
+        user = cur.fetchone()
+    finally:
+        conn.close()
+
+    if not user:
+        lock_sec = _record_failed_login(uname)
+        log_auth_event(uname, "LOGIN_LOCKOUT" if lock_sec > 0 else "LOGIN_FAILED", details="Invalid username")
+        return None
+
+    u_name, stored_hash, salt, role, full_name, is_active, linked_student_id = user
+    if not is_active:
+        log_auth_event(u_name, "LOGIN_BLOCKED", role=role, details="Inactive account")
+        return None
+
     computed_hash, _ = hash_password(password, salt)
 
     # Secure constant-time comparison
     if secrets.compare_digest(stored_hash, computed_hash):
+        clear_login_attempts(uname)
+        log_auth_event(u_name, "LOGIN_SUCCESS", role=role, details="Authenticated via PBKDF2")
         return {
             "username": u_name,
             "role": role,
-            "full_name": full_name
+            "full_name": full_name,
+            "linked_student_id": linked_student_id,
         }
+
+    lock_sec = _record_failed_login(uname)
+    log_auth_event(
+        u_name,
+        "LOGIN_LOCKOUT" if lock_sec > 0 else "LOGIN_FAILED",
+        role=role,
+        details="Invalid password" if lock_sec == 0 else f"Locked out for {lock_sec}s",
+    )
     return None
 
 
-def create_user(username: str, password: str, role: str = "faculty", full_name: str = "") -> bool:
-    """Creates a new user account with hashed password."""
+def create_user_account(
+    username: str,
+    password: str,
+    role: str = "faculty",
+    full_name: str = "",
+    linked_student_id: str = None,
+    enforce_password_policy: bool = True,
+    actor_role: str = "admin",
+) -> dict:
+    """Create a new RBAC user account safely without overwriting existing users (admin only)."""
+    if not has_permission(actor_role, "manage_users"):
+        return {"success": False, "message": "Authorization denied: Only administrators can create users."}
     init_auth_db()
-    conn = get_db_connection()
-    cur = conn.cursor()
 
+    uname = str(username or "").strip().lower()
+    role_norm = str(role or "").strip().lower()
+    full_name_clean = " ".join(str(full_name or "").strip().split()) or uname
+    linked_id = str(linked_student_id).strip() if linked_student_id and str(linked_student_id).strip() else None
+
+    if not USERNAME_PATTERN.match(uname):
+        return {"success": False, "message": "Username must be 3–32 characters (letters, digits, '.', '_', '-')."}
+    if role_norm not in VALID_ROLES:
+        return {"success": False, "message": f"Invalid role '{role}'. Must be one of {VALID_ROLES}."}
+    if role_norm == "student" and not linked_id:
+        return {"success": False, "message": "Student accounts must be linked to a Student ID."}
+
+    if enforce_password_policy:
+        pw_ok, pw_msg = validate_password_strength(password)
+        if not pw_ok:
+            return {"success": False, "message": pw_msg}
+    elif not password:
+        return {"success": False, "message": "Password cannot be empty."}
+
+    conn = get_db_connection()
     try:
+        cur = conn.cursor()
+        _ensure_users_schema(cur)
+
+        if linked_id is not None:
+            cur.execute("SELECT student_id FROM students WHERE student_id = ?", (linked_id,))
+            if cur.fetchone() is None:
+                return {"success": False, "message": f"Linked Student ID '{linked_id}' does not exist."}
+
         p_hash, salt = hash_password(password)
         created_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         cur.execute("""
-            INSERT INTO users (username, password_hash, salt, role, full_name, created_at)
-            VALUES (?, ?, ?, ?, ?, ?)
-        """, (username.strip().lower(), p_hash, salt, role, full_name, created_at))
+            INSERT INTO users (username, password_hash, salt, role, full_name, created_at, is_active, linked_student_id)
+            VALUES (?, ?, ?, ?, ?, ?, 1, ?)
+        """, (uname, p_hash, salt, role_norm, full_name_clean, created_at, linked_id))
         conn.commit()
-        conn.close()
-        return True
+        log_auth_event(uname, "USER_CREATED", role=role_norm, details=f"Created by role={actor_role}")
+        return {"success": True, "message": f"User '{uname}' ({role_norm}) created successfully."}
     except sqlite3.IntegrityError:
+        return {"success": False, "message": f"Username '{uname}' already exists."}
+    finally:
         conn.close()
-        return False
+
+
+def create_user(username: str, password: str, role: str = "faculty", full_name: str = "", linked_student_id: str = None) -> bool:
+    """Backward-compatible wrapper returning True if user creation succeeded, else False."""
+    res = create_user_account(
+        username=username,
+        password=password,
+        role=role,
+        full_name=full_name,
+        linked_student_id=linked_student_id,
+        enforce_password_policy=False,
+    )
+    return bool(res.get("success"))
+
+
+def list_users(actor_role: str = "admin") -> list[dict]:
+    """List all users without exposing password hashes or salts (admin only)."""
+    if not has_permission(actor_role, "manage_users"):
+        return []
+    init_auth_db()
+    conn = get_db_connection()
+    try:
+        cur = conn.cursor()
+        cur.execute("""
+            SELECT username, role, full_name, is_active, linked_student_id, created_at
+            FROM users
+            ORDER BY role ASC, username ASC
+        """)
+        rows = cur.fetchall()
+        return [
+            {
+                "username": r[0],
+                "role": r[1],
+                "full_name": r[2],
+                "is_active": bool(r[3]),
+                "linked_student_id": r[4],
+                "created_at": r[5],
+            }
+            for r in rows
+        ]
+    finally:
+        conn.close()
+
+
+def update_user_details(
+    username: str,
+    full_name: str,
+    role: str,
+    linked_student_id: str = None,
+    actor_role: str = "admin",
+) -> dict:
+    """Update a user's display name, role, or linked Student ID (admin only)."""
+    if not has_permission(actor_role, "manage_users"):
+        return {"success": False, "message": "Authorization denied: Only administrators can modify users."}
+    init_auth_db()
+
+    uname = str(username or "").strip().lower()
+    role_norm = str(role or "").strip().lower()
+    full_name_clean = " ".join(str(full_name or "").strip().split())
+    linked_id = str(linked_student_id).strip() if linked_student_id and str(linked_student_id).strip() else None
+
+    if not full_name_clean:
+        return {"success": False, "message": "Full name cannot be empty."}
+    if role_norm not in VALID_ROLES:
+        return {"success": False, "message": f"Invalid role '{role}'. Must be one of {VALID_ROLES}."}
+    if uname == ADMIN_USERNAME and role_norm != "admin":
+        return {"success": False, "message": "Primary administrator role cannot be changed."}
+    if uname == KIOSK_USERNAME and role_norm != "kiosk":
+        return {"success": False, "message": "Built-in kiosk terminal role cannot be changed."}
+    if role_norm == "student" and not linked_id:
+        return {"success": False, "message": "Student accounts must be linked to a Student ID."}
+
+    conn = get_db_connection()
+    try:
+        cur = conn.cursor()
+        cur.execute("SELECT role FROM users WHERE username = ?", (uname,))
+        row = cur.fetchone()
+        if row is None:
+            return {"success": False, "message": f"User '{uname}' not found."}
+        if row[0] == "admin" and role_norm != "admin":
+            cur.execute("SELECT COUNT(*) FROM users WHERE role = 'admin' AND is_active = 1")
+            if cur.fetchone()[0] <= 1:
+                return {"success": False, "message": "Cannot demote the last active administrator."}
+        if linked_id is not None:
+            cur.execute("SELECT student_id FROM students WHERE student_id = ?", (linked_id,))
+            if cur.fetchone() is None:
+                return {"success": False, "message": f"Linked Student ID '{linked_id}' does not exist."}
+
+        cur.execute("""
+            UPDATE users
+            SET full_name = ?, role = ?, linked_student_id = ?
+            WHERE username = ?
+        """, (full_name_clean, role_norm, linked_id, uname))
+        conn.commit()
+        log_auth_event(uname, "USER_UPDATED", role=role_norm, details=f"Updated by role={actor_role}")
+        return {"success": True, "message": f"User '{uname}' updated."}
+    finally:
+        conn.close()
+
+
+def set_user_active(username: str, is_active: bool, actor_role: str = "admin") -> dict:
+    """Activate or deactivate a non-bootstrap user account (admin only)."""
+    if not has_permission(actor_role, "manage_users"):
+        return {"success": False, "message": "Authorization denied: Only administrators can modify user status."}
+    init_auth_db()
+    uname = str(username or "").strip().lower()
+    if uname == ADMIN_USERNAME and not is_active:
+        return {"success": False, "message": "Primary administrator account cannot be deactivated."}
+
+    conn = get_db_connection()
+    try:
+        cur = conn.cursor()
+        cur.execute("SELECT role FROM users WHERE username = ?", (uname,))
+        row = cur.fetchone()
+        if row is None:
+            return {"success": False, "message": f"User '{uname}' not found."}
+        if row[0] == "admin" and not is_active:
+            cur.execute("SELECT COUNT(*) FROM users WHERE role = 'admin' AND is_active = 1")
+            if cur.fetchone()[0] <= 1:
+                return {"success": False, "message": "Cannot deactivate the last active administrator."}
+        cur.execute("UPDATE users SET is_active = ? WHERE username = ?", (1 if is_active else 0, uname))
+        conn.commit()
+        log_auth_event(uname, "USER_STATUS_CHANGED", role=row[0], details=f"is_active={bool(is_active)}")
+        return {"success": True, "message": f"User '{uname}' {'activated' if is_active else 'deactivated'}."}
+    finally:
+        conn.close()
+
+
+def update_user_password(username: str, new_password: str, actor_role: str = "admin") -> dict:
+    """Reset password for an existing user account with strength validation (admin only)."""
+    if not has_permission(actor_role, "manage_users"):
+        return {"success": False, "message": "Authorization denied: Only administrators can reset passwords."}
+    init_auth_db()
+    uname = str(username or "").strip().lower()
+    pw_ok, pw_msg = validate_password_strength(new_password)
+    if not pw_ok:
+        return {"success": False, "message": pw_msg}
+
+    conn = get_db_connection()
+    try:
+        cur = conn.cursor()
+        cur.execute("SELECT role FROM users WHERE username = ?", (uname,))
+        row = cur.fetchone()
+        if row is None:
+            return {"success": False, "message": f"User '{uname}' not found."}
+        p_hash, salt = hash_password(new_password)
+        cur.execute("UPDATE users SET password_hash = ?, salt = ? WHERE username = ?", (p_hash, salt, uname))
+        conn.commit()
+        clear_login_attempts(uname)
+        log_auth_event(uname, "PASSWORD_RESET", role=row[0], details=f"Reset by role={actor_role}")
+        return {"success": True, "message": f"Password updated for '{uname}'."}
+    finally:
+        conn.close()
+
+
+def delete_user(username: str, actor_role: str = "admin") -> dict:
+    """Delete a non-bootstrap user account (admin only)."""
+    if not has_permission(actor_role, "manage_users"):
+        return {"success": False, "message": "Authorization denied: Only administrators can delete users."}
+    init_auth_db()
+    uname = str(username or "").strip().lower()
+    if uname in (ADMIN_USERNAME, KIOSK_USERNAME):
+        return {"success": False, "message": f"Built-in system account '{uname}' cannot be deleted."}
+
+    conn = get_db_connection()
+    try:
+        cur = conn.cursor()
+        cur.execute("DELETE FROM users WHERE username = ?", (uname,))
+        if cur.rowcount == 0:
+            return {"success": False, "message": f"User '{uname}' not found."}
+        conn.commit()
+        clear_login_attempts(uname)
+        log_auth_event(uname, "USER_DELETED", details=f"Deleted by role={actor_role}")
+        return {"success": True, "message": f"User '{uname}' deleted."}
+    finally:
+        conn.close()
 
 
 def logout(reason: str = None):
     """Clears authentication session state with optional reason."""
+    uname = st.session_state.get("username")
+    role = st.session_state.get("role")
+    if uname:
+        log_auth_event(uname, "LOGOUT", role=role, details=reason or "User signed out")
     st.session_state["authenticated"] = False
     st.session_state["username"] = None
     st.session_state["role"] = None
     st.session_state["full_name"] = None
+    st.session_state.pop("linked_student_id", None)
+    st.session_state.pop("session_token", None)
     st.session_state.pop("login_time", None)
     st.session_state.pop("last_activity", None)
     if reason:
@@ -278,6 +721,26 @@ def get_logo_base64() -> str:
         except Exception:
             return ""
     return ""
+
+
+def get_campus_photo_base64() -> tuple[str, str]:
+    """Return `(data_uri, filename)` when an authorized KPRIT campus asset exists."""
+    assets_dir = os.path.dirname(LOGO_PATH)
+    for fname, mime in (
+        ("kprit_campus.jpg", "image/jpeg"),
+        ("kprit_campus.jpeg", "image/jpeg"),
+        ("kprit_campus.png", "image/png"),
+        ("kprit_campus.webp", "image/webp"),
+    ):
+        candidate = os.path.join(assets_dir, fname)
+        if os.path.exists(candidate):
+            try:
+                with open(candidate, "rb") as f:
+                    encoded = base64.b64encode(f.read()).decode("utf-8")
+                    return f"data:{mime};base64,{encoded}", fname
+            except Exception:
+                return "", ""
+    return "", ""
 
 
 def render_html(content: str):
@@ -324,11 +787,13 @@ def render_login_screen():
         @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap');
         @import url('https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200');
 
-        /* Login Screen Only: Hide sidebar and expand toggle so login is a clean standalone portal */
+        /* Login Screen Only: Hide sidebar, expand toggle, and Streamlit Deploy toolbar */
         [data-testid="stSidebar"],
         [data-testid="stSidebarCollapseButton"],
         [data-testid="stExpandSidebarButton"],
-        [data-testid="collapsedControl"] {
+        [data-testid="collapsedControl"],
+        [data-testid="stAppDeployButton"],
+        [data-testid="stToolbarActions"] {
             display: none !important;
             visibility: hidden !important;
         }
@@ -339,12 +804,43 @@ def render_login_screen():
         }
 
         /* Dark Navy Canvas */
+        @keyframes kpritFadeSlideUp {
+            from { opacity: 0; transform: translateY(14px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+        @keyframes kpritGradientShift {
+            0% { background-position: 0% 50%; }
+            50% { background-position: 100% 50%; }
+            100% { background-position: 0% 50%; }
+        }
+        @keyframes kpritFloatParticle {
+            0%, 100% { transform: translateY(0px) translateX(0px); opacity: 0.35; }
+            50% { transform: translateY(-16px) translateX(8px); opacity: 0.72; }
+        }
+
         .stApp {
-            background: radial-gradient(circle at 10% 15%, rgba(37, 99, 235, 0.16) 0%, transparent 45%),
-                        radial-gradient(circle at 90% 85%, rgba(6, 182, 212, 0.12) 0%, transparent 40%),
-                        #070d19 !important;
+            background: radial-gradient(circle at 12% 18%, rgba(37, 99, 235, 0.24) 0%, transparent 45%),
+                        radial-gradient(circle at 86% 80%, rgba(6, 182, 212, 0.18) 0%, transparent 44%),
+                        linear-gradient(135deg, #0B1220 0%, #14213D 55%, #0B1220 100%) !important;
+            background-size: 160% 160% !important;
+            animation: kpritGradientShift 18s ease infinite;
             font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif !important;
             min-height: 100vh;
+            position: relative;
+        }
+
+        .kprit-particles {
+            position: fixed;
+            inset: 0;
+            pointer-events: none;
+            overflow: hidden;
+            z-index: 0;
+        }
+        .kprit-particle {
+            position: absolute;
+            border-radius: 9999px;
+            background: radial-gradient(circle, rgba(6, 182, 212, 0.55) 0%, rgba(37, 99, 235, 0.1) 70%, transparent 100%);
+            animation: kpritFloatParticle 9s ease-in-out infinite;
         }
 
         /* Responsive Container */
@@ -354,6 +850,9 @@ def render_login_screen():
             padding-bottom: 2.5rem !important;
             padding-left: 2rem !important;
             padding-right: 2rem !important;
+            position: relative;
+            z-index: 1;
+            animation: kpritFadeSlideUp 0.45s cubic-bezier(0.16, 1, 0.3, 1) both;
         }
 
         /* Typography & Badges */
@@ -411,16 +910,31 @@ def render_login_screen():
             gap: 0.85rem;
         }
         .feature-card {
-            background: rgba(15, 23, 42, 0.65);
-            border: 1px solid rgba(255, 255, 255, 0.08);
-            border-radius: 10px;
-            padding: 0.85rem 1rem;
-            transition: all 0.2s ease;
+            background: rgba(20, 33, 61, 0.62);
+            backdrop-filter: blur(10px);
+            -webkit-backdrop-filter: blur(10px);
+            border: 1px solid rgba(255, 255, 255, 0.10);
+            border-radius: 12px;
+            padding: 0.88rem 1rem;
+            transition: transform 0.22s ease, border-color 0.22s ease, box-shadow 0.22s ease, background 0.22s ease;
         }
         .feature-card:hover {
-            border-color: rgba(56, 189, 248, 0.35);
-            background: rgba(30, 41, 59, 0.7);
-            transform: translateY(-1px);
+            border-color: rgba(6, 182, 212, 0.45);
+            background: rgba(20, 33, 61, 0.84);
+            transform: translateY(-3px);
+            box-shadow: 0 12px 24px -10px rgba(6, 182, 212, 0.25);
+        }
+        .campus-placeholder-card {
+            background: rgba(11, 18, 32, 0.72);
+            backdrop-filter: blur(10px);
+            -webkit-backdrop-filter: blur(10px);
+            border: 1px dashed rgba(6, 182, 212, 0.42);
+            border-radius: 12px;
+            padding: 0.85rem 1rem;
+            margin-top: 0.9rem;
+            color: #cbd5e1;
+            font-size: 0.79rem;
+            line-height: 1.48;
         }
         .feature-title {
             display: flex;
@@ -437,13 +951,19 @@ def render_login_screen():
             line-height: 1.45;
         }
 
-        /* Unified Elevated Authentication Card */
+        /* Unified Glassmorphism Authentication Card */
         [data-testid="stForm"] {
-            background: #0f172a !important;
-            border: 1px solid rgba(255, 255, 255, 0.12) !important;
+            background: rgba(11, 18, 32, 0.78) !important;
+            backdrop-filter: blur(18px) !important;
+            -webkit-backdrop-filter: blur(18px) !important;
+            border: 1px solid rgba(255, 255, 255, 0.14) !important;
             border-radius: 18px !important;
             padding: 2.2rem 2rem !important;
-            box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.75), 0 0 0 1px rgba(255, 255, 255, 0.06) !important;
+            box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.78), 0 0 0 1px rgba(6, 182, 212, 0.14) !important;
+            transition: border-color 0.25s ease, box-shadow 0.25s ease !important;
+        }
+        [data-testid="stForm"]:hover {
+            border-color: rgba(6, 182, 212, 0.34) !important;
         }
 
         .card-pill {
@@ -479,7 +999,9 @@ def render_login_screen():
         }
 
         /* High-Contrast Inputs */
-        [data-testid="stTextInput"] label {
+        [data-testid="stTextInput"] label,
+        [data-testid="stTextInput"] label p,
+        [data-testid="stTextInput"] label span {
             color: #f1f5f9 !important;
             font-size: 0.83rem !important;
             font-weight: 600 !important;
@@ -682,11 +1204,53 @@ def render_login_screen():
             .features-grid {
                 grid-template-columns: 1fr !important;
             }
+            [data-testid="stHorizontalBlock"] {
+                flex-direction: column-reverse !important;
+                gap: 1.5rem !important;
+            }
+            [data-testid="stHorizontalBlock"] > [data-testid="stColumn"],
+            [data-testid="stHorizontalBlock"] > [data-testid="column"] {
+                width: 100% !important;
+                min-width: 0 !important;
+                flex: 1 1 100% !important;
+            }
             [data-testid="stForm"] {
                 padding: 1.5rem 1.25rem !important;
             }
         }
+        @media (prefers-reduced-motion: reduce) {
+            *, *::before, *::after {
+                animation-duration: 0.01ms !important;
+                animation-iteration-count: 1 !important;
+                transition-duration: 0.01ms !important;
+            }
+        }
     </style>
+    """)
+
+    campus_uri, campus_file = get_campus_photo_base64()
+    if campus_uri:
+        render_html(f"""
+        <style>
+            .stApp {{
+                background:
+                    linear-gradient(135deg, rgba(11, 18, 32, 0.78) 0%, rgba(20, 33, 61, 0.68) 50%, rgba(11, 18, 32, 0.84) 100%),
+                    radial-gradient(circle at 18% 20%, rgba(37, 99, 235, 0.22), transparent 48%),
+                    radial-gradient(circle at 82% 80%, rgba(6, 182, 212, 0.18), transparent 44%),
+                    url("{campus_uri}") center/cover no-repeat fixed !important;
+            }}
+        </style>
+        """)
+
+    # Subtle decorative light particles (non-interactive, honors reduced motion)
+    render_html("""
+    <div class="kprit-particles" aria-hidden="true">
+        <div class="kprit-particle" style="width:10px;height:10px;top:16%;left:9%;animation-delay:0s;"></div>
+        <div class="kprit-particle" style="width:14px;height:14px;top:72%;left:6%;animation-delay:2.2s;"></div>
+        <div class="kprit-particle" style="width:8px;height:8px;top:24%;left:46%;animation-delay:4.1s;"></div>
+        <div class="kprit-particle" style="width:12px;height:12px;top:82%;left:52%;animation-delay:1.4s;"></div>
+        <div class="kprit-particle" style="width:9px;height:9px;top:14%;left:90%;animation-delay:3.3s;"></div>
+    </div>
     """)
 
     # Balanced Two-Column Layout
@@ -697,7 +1261,13 @@ def render_login_screen():
     # ==================================================
     with col_left:
         logo_data = get_logo_base64()
-        logo_html = f'<img src="{logo_data}" style="width: 76px; height: 76px; object-fit: contain; border-radius: 8px; filter: drop-shadow(0 4px 6px rgba(0,0,0,0.3));" alt="KPRIT Logo" />' if logo_data else ''
+        logo_html = (
+            f'<div style="background: rgba(255, 255, 255, 0.96); padding: 8px 10px; border-radius: 14px; '
+            f'border: 1.5px solid rgba(6, 182, 212, 0.45); box-shadow: 0 8px 20px rgba(0,0,0,0.35); '
+            f'display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;">'
+            f'<img src="{logo_data}" style="width: 68px; height: 78px; object-fit: contain; display: block;" alt="KPRIT Logo" />'
+            f'</div>'
+        ) if logo_data else ''
 
         render_html(f"""
         <div style="display: flex; align-items: center; gap: 14px; margin-bottom: 1.1rem;">
@@ -720,66 +1290,65 @@ def render_login_screen():
         # Headline & Professional Description
         render_html("""
         <h1 class="hero-title">
-            Face Verification Based<br>
-            <span class="gradient-accent">Smart Attendance</span> System
+            <span class="gradient-accent">SMART CLASSROOM</span><br>
+            ATTENDANCE
         </h1>
+        <div style="font-size:0.95rem; font-weight:700; color:#06B6D4; letter-spacing:0.04em; text-transform:uppercase; margin-bottom:0.55rem;">
+            AI-Powered Automated Attendance Management System
+        </div>
         <p class="hero-desc">
-            Next-generation biometric identification and smart attendance platform. Features 512-dimensional ArcFace deep feature extraction, real-time multi-student facial verification, and automated punctuality compliance tracking.
+            Role-based institutional platform for Admin, Faculty, and Students — uniting multi-face 512-D InsightFace recognition, authorized KPRIT classroom cameras, cohort-scoped verification, and auditable session analytics.
         </p>
         """)
 
-        # Biometric Face Illustration Graphic (Pure SVG, rendered directly via st.html)
-        render_html("""
+        # Biometric Face Illustration Graphic (Base64 SVG <img> so Streamlit st.html never strips <svg>)
+        _hud_svg = """<svg viewBox="0 0 520 156" width="520" height="156" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+                <pattern id="hud-grid" width="20" height="20" patternUnits="userSpaceOnUse">
+                    <path d="M 20 0 L 0 0 0 20" fill="none" stroke="rgba(56, 189, 248, 0.08)" stroke-width="1"/>
+                </pattern>
+                <linearGradient id="scan-glow" x1="0" y1="0" x2="1" y2="0">
+                    <stop offset="0%" stop-color="#38bdf8" stop-opacity="0"/>
+                    <stop offset="50%" stop-color="#38bdf8" stop-opacity="0.95"/>
+                    <stop offset="100%" stop-color="#38bdf8" stop-opacity="0"/>
+                </linearGradient>
+            </defs>
+            <rect width="520" height="156" rx="12" fill="rgba(11, 18, 32, 0.82)" stroke="rgba(6, 182, 212, 0.30)" stroke-width="1"/>
+            <rect width="520" height="156" fill="url(#hud-grid)" rx="12"/>
+            <path d="M 16 32 L 16 14 L 34 14" fill="none" stroke="#06b6d4" stroke-width="2.5" stroke-linecap="round"/>
+            <path d="M 504 32 L 504 14 L 486 14" fill="none" stroke="#06b6d4" stroke-width="2.5" stroke-linecap="round"/>
+            <path d="M 16 124 L 16 142 L 34 142" fill="none" stroke="#06b6d4" stroke-width="2.5" stroke-linecap="round"/>
+            <path d="M 504 124 L 504 142 L 486 142" fill="none" stroke="#06b6d4" stroke-width="2.5" stroke-linecap="round"/>
+            <rect x="195" y="14" width="130" height="128" rx="14" fill="none" stroke="rgba(56, 189, 248, 0.38)" stroke-width="1.5" stroke-dasharray="4 4"/>
+            <circle cx="260" cy="78" r="46" fill="none" stroke="rgba(37, 99, 235, 0.42)" stroke-width="1.5"/>
+            <circle cx="242" cy="68" r="3.5" fill="#38bdf8"/>
+            <circle cx="278" cy="68" r="3.5" fill="#38bdf8"/>
+            <circle cx="260" cy="83" r="3" fill="#06b6d4"/>
+            <circle cx="246" cy="103" r="2.5" fill="#38bdf8"/>
+            <circle cx="274" cy="103" r="2.5" fill="#38bdf8"/>
+            <circle cx="260" cy="116" r="2.5" fill="#38bdf8"/>
+            <line x1="242" y1="68" x2="278" y2="68" stroke="rgba(56, 189, 248, 0.42)" stroke-width="1.2"/>
+            <line x1="242" y1="68" x2="260" y2="83" stroke="rgba(56, 189, 248, 0.42)" stroke-width="1.2"/>
+            <line x1="278" y1="68" x2="260" y2="83" stroke="rgba(56, 189, 248, 0.42)" stroke-width="1.2"/>
+            <line x1="260" y1="83" x2="246" y2="103" stroke="rgba(56, 189, 248, 0.42)" stroke-width="1.2"/>
+            <line x1="260" y1="83" x2="274" y2="103" stroke="rgba(56, 189, 248, 0.42)" stroke-width="1.2"/>
+            <line x1="246" y1="103" x2="274" y2="103" stroke="rgba(56, 189, 248, 0.42)" stroke-width="1.2"/>
+            <line x1="246" y1="103" x2="260" y2="116" stroke="rgba(56, 189, 248, 0.42)" stroke-width="1.2"/>
+            <line x1="274" y1="103" x2="260" y2="116" stroke="rgba(56, 189, 248, 0.42)" stroke-width="1.2"/>
+            <rect x="197" y="77" width="126" height="2" fill="url(#scan-glow)"/>
+            <text x="32" y="36" fill="#38bdf8" font-family="Inter, sans-serif" font-size="10" font-weight="700">&#9679; ARCFACE 512-D</text>
+            <text x="32" y="54" fill="#cbd5e1" font-family="Inter, sans-serif" font-size="9">BUFFALO_L RESNET-50</text>
+            <text x="32" y="116" fill="#cbd5e1" font-family="Inter, sans-serif" font-size="9">RETINAFACE 10G</text>
+            <text x="32" y="132" fill="#94a3b8" font-family="Inter, sans-serif" font-size="8.5">CPU ONNX RUNTIME</text>
+            <text x="488" y="36" text-anchor="end" fill="#10b981" font-family="Inter, sans-serif" font-size="10" font-weight="700">&#9679; ENGINE READY</text>
+            <text x="488" y="54" text-anchor="end" fill="#cbd5e1" font-family="Inter, sans-serif" font-size="9">3-FRAME STABILITY</text>
+            <text x="488" y="116" fill="#38bdf8" text-anchor="end" font-family="Inter, sans-serif" font-size="9">COSINE SIMILARITY</text>
+            <text x="488" y="132" text-anchor="end" fill="#94a3b8" font-family="Inter, sans-serif" font-size="8.5">THRESHOLD: 0.58 | MARGIN: 0.05</text>
+        </svg>"""
+        _hud_svg_b64 = base64.b64encode(_hud_svg.encode("utf-8")).decode("utf-8")
+        render_html(f"""
         <div class="biometric-illustration-box">
-            <svg viewBox="0 0 520 175" width="100%" height="175" xmlns="http://www.w3.org/2000/svg" style="display:block; border-radius: 12px; background: rgba(15, 23, 42, 0.75); border: 1px solid rgba(56, 189, 248, 0.22);">
-                <defs>
-                    <pattern id="hud-grid" width="20" height="20" patternUnits="userSpaceOnUse">
-                        <path d="M 20 0 L 0 0 0 20" fill="none" stroke="rgba(56, 189, 248, 0.07)" stroke-width="1"/>
-                    </pattern>
-                    <linearGradient id="scan-glow" x1="0" y1="0" x2="1" y2="0">
-                        <stop offset="0%" stop-color="#38bdf8" stop-opacity="0"/>
-                        <stop offset="50%" stop-color="#38bdf8" stop-opacity="0.9"/>
-                        <stop offset="100%" stop-color="#38bdf8" stop-opacity="0"/>
-                    </linearGradient>
-                </defs>
-                <rect width="100%" height="100%" fill="url(#hud-grid)" rx="12"/>
-
-                <path d="M 16 34 L 16 16 L 34 16" fill="none" stroke="#06b6d4" stroke-width="2.5" stroke-linecap="round"/>
-                <path d="M 504 34 L 504 16 L 486 16" fill="none" stroke="#06b6d4" stroke-width="2.5" stroke-linecap="round"/>
-                <path d="M 16 141 L 16 159 L 34 159" fill="none" stroke="#06b6d4" stroke-width="2.5" stroke-linecap="round"/>
-                <path d="M 504 141 L 504 159 L 486 159" fill="none" stroke="#06b6d4" stroke-width="2.5" stroke-linecap="round"/>
-
-                <rect x="195" y="18" width="130" height="138" rx="14" fill="none" stroke="rgba(56, 189, 248, 0.35)" stroke-width="1.5" stroke-dasharray="4 4"/>
-                <circle cx="260" cy="85" r="50" fill="none" stroke="rgba(37, 99, 235, 0.35)" stroke-width="1.5"/>
-
-                <circle cx="242" cy="74" r="3.5" fill="#38bdf8"/>
-                <circle cx="278" cy="74" r="3.5" fill="#38bdf8"/>
-                <circle cx="260" cy="90" r="3" fill="#06b6d4"/>
-                <circle cx="246" cy="112" r="2.5" fill="#38bdf8"/>
-                <circle cx="274" cy="112" r="2.5" fill="#38bdf8"/>
-                <circle cx="260" cy="126" r="2.5" fill="#38bdf8"/>
-
-                <line x1="242" y1="74" x2="278" y2="74" stroke="rgba(56, 189, 248, 0.35)" stroke-width="1.2"/>
-                <line x1="242" y1="74" x2="260" y2="90" stroke="rgba(56, 189, 248, 0.35)" stroke-width="1.2"/>
-                <line x1="278" y1="74" x2="260" y2="90" stroke="rgba(56, 189, 248, 0.35)" stroke-width="1.2"/>
-                <line x1="260" y1="90" x2="246" y2="112" stroke="rgba(56, 189, 248, 0.35)" stroke-width="1.2"/>
-                <line x1="260" y1="90" x2="274" y2="112" stroke="rgba(56, 189, 248, 0.35)" stroke-width="1.2"/>
-                <line x1="246" y1="112" x2="274" y2="112" stroke="rgba(56, 189, 248, 0.35)" stroke-width="1.2"/>
-                <line x1="246" y1="112" x2="260" y2="126" stroke="rgba(56, 189, 248, 0.35)" stroke-width="1.2"/>
-                <line x1="274" y1="112" x2="260" y2="126" stroke="rgba(56, 189, 248, 0.35)" stroke-width="1.2"/>
-
-                <rect x="197" y="84" width="126" height="2" fill="url(#scan-glow)"/>
-
-                <text x="32" y="38" fill="#38bdf8" font-family="'Inter', sans-serif" font-size="10" font-weight="700">● ARCFACE 512-D</text>
-                <text x="32" y="56" fill="#94a3b8" font-family="'Inter', sans-serif" font-size="9">BUFFALO_L RESNET-50</text>
-                <text x="32" y="128" fill="#94a3b8" font-family="'Inter', sans-serif" font-size="9">RETINAFACE 10G</text>
-                <text x="32" y="144" fill="#64748b" font-family="'Inter', sans-serif" font-size="8.5">ENROLLED DB: READY</text>
-
-                <text x="488" y="38" text-anchor="end" fill="#10b981" font-family="'Inter', sans-serif" font-size="10" font-weight="700">● ENGINE ONLINE</text>
-                <text x="488" y="56" text-anchor="end" fill="#94a3b8" font-family="'Inter', sans-serif" font-size="9">LATENCY: ~12ms</text>
-                <text x="488" y="128" text-anchor="end" fill="#38bdf8" font-family="'Inter', sans-serif" font-size="9">COSINE SIMILARITY</text>
-                <text x="488" y="144" text-anchor="end" fill="#64748b" font-family="'Inter', sans-serif" font-size="8.5">THRESHOLD: 0.58</text>
-            </svg>
+            <img src="data:image/svg+xml;base64,{_hud_svg_b64}" alt="ArcFace 512-D Biometric Face Mesh" style="width:100%; height:146px; object-fit:cover; display:block; border-radius:12px;" />
         </div>
         """)
 
@@ -827,9 +1396,10 @@ def render_login_screen():
     with col_right:
         logout_notice = st.session_state.get("logout_reason")
         if logout_notice:
+            safe_notice = html.escape(str(logout_notice))
             render_html(f"""
             <div style="background: rgba(239, 68, 68, 0.15); border: 1px solid rgba(239, 68, 68, 0.35); border-radius: 10px; padding: 0.75rem 1rem; margin-bottom: 1rem; color: #fca5a5; font-size: 0.85rem; display: flex; align-items: center; gap: 8px;">
-                <span style="font-size: 1.1rem;">⚠️</span> <span>{logout_notice}</span>
+                <span style="font-size: 1.1rem;">⚠️</span> <span>{safe_notice}</span>
             </div>
             """)
 
@@ -838,13 +1408,13 @@ def render_login_screen():
             <div style="margin-bottom: 1.35rem;">
                 <span class="card-pill">🏛️ KPRIT – UGC Autonomous</span>
                 <h2 class="card-title">Sign In to Attendance Terminal</h2>
-                <p class="card-sub">Secure access for administrators, faculty, and campus kiosks.</p>
+                <p class="card-sub">Secure access for administrators, faculty, students, and campus kiosks.</p>
             </div>
             """)
 
             username_input = st.text_input(
                 "Username / Station ID",
-                placeholder="Enter username (e.g. admin or kiosk)",
+                placeholder="Enter username (e.g. admin, faculty, kiosk)",
                 key="login_username"
             ).strip()
 
@@ -856,40 +1426,52 @@ def render_login_screen():
             )
 
             st.write("")
-            submit_clicked = st.form_submit_button("🚀 Sign In to Dashboard", use_container_width=True)
+            submit_clicked = st.form_submit_button("🚀 Sign In to Dashboard", width="stretch")
 
             if submit_clicked:
                 if not username_input or not password_input:
                     st.error("Please enter both username and password.")
                 else:
-                    with st.spinner("Authenticating credentials..."):
-                        user_profile = verify_user(username_input, password_input)
-                        if user_profile:
-                            now_ts = datetime.now().timestamp()
-                            st.session_state["authenticated"] = True
-                            st.session_state["username"] = user_profile["username"]
-                            st.session_state["role"] = user_profile["role"]
-                            st.session_state["full_name"] = user_profile["full_name"]
-                            st.session_state["login_time"] = now_ts
-                            st.session_state["last_activity"] = now_ts
-                            st.session_state.pop("logout_reason", None)
-                            st.success(f"✅ Authentication verified. Welcome, {user_profile['full_name']}!")
-                            st.rerun()
-                        else:
-                            st.error("❌ Invalid credentials. Please verify your Station ID and password.")
+                    lock_rem = get_login_lockout_remaining(username_input)
+                    if lock_rem > 0:
+                        st.error(f"🔒 Too many failed login attempts. Try again in {lock_rem}s.")
+                    else:
+                        with st.spinner("Authenticating credentials..."):
+                            user_profile = verify_user(username_input, password_input)
+                            if user_profile:
+                                now_ts = datetime.now().timestamp()
+                                st.session_state["authenticated"] = True
+                                st.session_state["session_token"] = secrets.token_urlsafe(32)
+                                st.session_state["username"] = user_profile["username"]
+                                st.session_state["role"] = user_profile["role"]
+                                st.session_state["full_name"] = user_profile["full_name"]
+                                st.session_state["linked_student_id"] = user_profile.get("linked_student_id")
+                                st.session_state["login_time"] = now_ts
+                                st.session_state["last_activity"] = now_ts
+                                st.session_state.pop("logout_reason", None)
+                                st.success(f"✅ Authentication verified. Welcome, {user_profile['full_name']}!")
+                                st.rerun()
+                            else:
+                                lock_after = get_login_lockout_remaining(username_input)
+                                if lock_after > 0:
+                                    st.error(f"🔒 Too many failed attempts. Account temporarily locked for {lock_after}s.")
+                                else:
+                                    st.error("❌ Invalid credentials. Please verify your Station ID and password.")
 
         # Clean Evaluation Credentials Section
         if SHOW_EVAL_CREDENTIALS:
+            safe_admin = html.escape(ADMIN_USERNAME)
+            safe_kiosk = html.escape(KIOSK_USERNAME)
             render_html(f"""
             <div class="eval-box">
                 <div class="eval-title">🔑 Evaluation Access Credentials</div>
                 <div class="eval-row">
                     <span class="eval-role">Administrator / Faculty:</span>
-                    <div><span class="eval-badge">{ADMIN_USERNAME}</span> <span style="color:#64748b;">/</span> <span class="eval-badge">••••••••</span></div>
+                    <div><span class="eval-badge">{safe_admin}</span> <span style="color:#64748b;">/</span> <span class="eval-badge">••••••••</span></div>
                 </div>
                 <div class="eval-row" style="margin-bottom: 0;">
                     <span class="eval-role">Campus Kiosk Terminal:</span>
-                    <div><span class="eval-badge">{KIOSK_USERNAME}</span> <span style="color:#64748b;">/</span> <span class="eval-badge">••••••••</span></div>
+                    <div><span class="eval-badge">{safe_kiosk}</span> <span style="color:#64748b;">/</span> <span class="eval-badge">••••••••</span></div>
                 </div>
             </div>
             <div class="security-footer">

@@ -21,22 +21,22 @@ At the calibrated operating threshold of **0.58**:
 
 ## 2. Experimental Verification Scores
 
-### Genuine Matches (Same Identity: DS001)
-| Sample Image | Cosine Similarity Score | Decision (Threshold: 0.58) |
+### Genuine Matches (Reference Identity A - Anonymized)
+| Sample Reference | Cosine Similarity Score | Decision (Threshold: 0.58) |
 | :--- | :---: | :---: |
-| `test_same_person.jpeg` | **0.5809** | VERIFIED |
-| `test_same_person_02.jpeg` | **0.6248** | VERIFIED |
-| `test_same_person_03.jpeg` | **0.6419** | VERIFIED |
-| `test_same_person_04.jpeg` | **0.6143** | VERIFIED |
+| `Genuine Sample 01` | **0.5809** | VERIFIED |
+| `Genuine Sample 02` | **0.6248** | VERIFIED |
+| `Genuine Sample 03` | **0.6419** | VERIFIED |
+| `Genuine Sample 04` | **0.6143** | VERIFIED |
 
 - **Genuine Minimum:** 0.5809
 - **Genuine Maximum:** 0.6419
 - **Genuine Mean:** 0.6155
 
-### Impostor Matches (Different Person)
-| Sample Image | Cosine Similarity Score | Decision (Threshold: 0.58) |
+### Impostor Matches (Different Identity)
+| Sample Reference | Cosine Similarity Score | Decision (Threshold: 0.58) |
 | :--- | :---: | :---: |
-| `test_different_person.jpeg` | **0.1459** | REJECTED |
+| `Impostor Sample 01` | **0.1459** | REJECTED |
 
 - **Impostor Minimum:** 0.1459
 - **Impostor Maximum:** 0.1459

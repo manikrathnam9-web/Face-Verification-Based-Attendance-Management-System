@@ -1,120 +1,77 @@
 # User Guide & Operations Manual
-
 ## Face Verification-Based Smart Attendance System
 
 ---
 
-## 1. Quick Start
+## 1. First-Time Setup & Starting the System
 
-### 1.1 Activate Environment
-Open PowerShell inside the project directory:
+After a clean reset, the database contains **zero** students, **zero** attendance records, and only the environment-bootstrapped accounts (`admin` and `kiosk`).
+
+1. Ensure `.env` defines unique, non-empty `ADMIN_PASSWORD` and `KIOSK_PASSWORD` values (see `.env.example`; no default passwords exist in source code).
+2. Activate the virtual environment inside `Face_Verification_Attendance` and start the HTTPS portal:
 ```powershell
 .\.venv\Scripts\Activate.ps1
+python main.py --dashboard --https
 ```
+3. Log in with your configured `admin` credentials from `.env`. From **👥 Student Management**, enroll new students (with informed consent) and create additional `faculty`, `student`, or `kiosk` accounts under **🔐 User & RBAC Management**.
 
-### 1.2 Launch Master CLI Menu
-Run:
+Alternatively, launch the interactive CLI menu:
 ```powershell
 python main.py
 ```
-This presents the interactive menu covering all features.
 
 ---
 
-## 2. Running the Interactive Streamlit Web Dashboard
+## 2. Role-Based Portal Guide
 
-Launch the browser-based dashboard:
-```powershell
-python main.py --dashboard
-```
-Or directly:
-```powershell
-streamlit run app/dashboard.py
-```
+### 2.1 Administrator (`admin`)
+Full institutional setup, monitoring, and security control:
+1. **📊 Dashboard**: Infrastructure metrics (Faculty Registered, Active Classrooms, Subjects, Healthy Cameras, Active Sessions) plus daily attendance, punctuality, and trend visualizations.
+2. **📸 Live Attendance & Verification**:
+   - *🏫 Classroom Session & Multi-Face Camera*: Select Classroom/Subject or Today's Timetable slot, start/close sessions, inspect background camera worker preview & live student cards, resolve uncertain matches, or log audited manual corrections.
+   - *🎥 Live Camera Stream / 📸 Snapshot / 📁 File Upload*: Legacy USB kiosk, 1:1, and 1:N modes.
+3. **👥 Student Management** (8 Admin Tabs):
+   - *📋 Registered Students Directory*: Filter by Name, Roll Number, Student ID, Department, Section, or Active/Inactive status.
+   - *✍️ Enroll New Student*: Enter Roll Number, Branch, Academic Year, Current Year, Semester, Section, College Email, Phone, Informed Consent, and Primary + optional Extra Portrait Angles.
+   - *✏️ Edit / Deactivate Students*: Edit profile, deactivate/reactivate, safely delete (if 0 logs), or run **Biometric Retention Deletion** (`.npy`/`.jpg` removal while keeping logs).
+   - *🏛️ Academic & Faculty Setup*: Configure Departments, Branches, Academic Years, Semesters, Sections, Subjects, Faculty profiles, and Faculty-Subject-Classroom assignments.
+   - *🏫 Classrooms & Cameras*: Configure Classrooms and Authorized USB/IP/RTSP Cameras (using `.env` secret references) and test hardware connectivity.
+   - *🗓️ Timetable*: Schedule weekly classes with automatic classroom and faculty overlap detection.
+   - *🔐 User & RBAC Management*: Manage user accounts and inspect Security Audit Logs.
+4. **📋 Attendance History**: Search/filter complete logs and export CSV reports.
+5. **⏰ Punctuality Analytics**: Student leaderboard, Daily Absentees, Monthly/Department summaries, and **🏫 Subject, Faculty & Classroom Reports** (with audited corrections history).
 
-### Dashboard Tabs Overview:
-1. **📊 Analytics & KPIs:**
-   - Filter attendance by calendar date, department, or student.
-   - View key metrics: Registered Students, Present on Date, Absent, Attendance Rate %, On-Time Rate %.
-   - Inspect Punctuality Distribution (On Time, Late, Very Late) and Department-wise charts.
-2. **📸 Live Attendance & Verification:**
-   - Choose between **1:N Auto-Match** (recognizes any registered student) or **1:1 Claimed Verification** (validates against a specific ID).
-   - Use live webcam (`st.camera_input`) or file upload.
-   - Click **Log Attendance Now** to save to SQLite database with duplicate detection.
-3. **✍️ Student Enrollment:**
-   - Fill in Student ID, Name, Department, Year, and check the Consent agreement.
-   - Capture a photo using your webcam or upload a portrait.
-   - Real-time extraction of 512-D ArcFace embedding and SQLite registration.
-4. **📋 Attendance Records:**
-   - Searchable, filterable table of historical attendance records.
-   - Registered student directory.
-5. **📥 Export Reports:**
-   - One-click export to CSV with browser download.
-6. **🔬 Model & Biometrics Evaluation:**
-   - Visual inspection of the FAR/FRR trade-off curve, similarity score distribution, and confusion matrix.
+### 2.2 Faculty (`faculty`)
+Authorized teaching, live session automation, and reporting:
+- **📊 Dashboard**: Displays the **Faculty Academic Command Center** (Today's Timetable, Assigned Classrooms & Subjects, Recent Teaching Sessions) plus overview analytics.
+- **📸 Live Attendance & Verification**: Start attendance sessions for assigned classrooms/subjects, run background multi-face camera tracking, approve/dismiss `UNCERTAIN` matches with a mandatory reason, apply manual corrections, and close sessions to finalize absentees.
+- Read-only Student Directory/Templates, Attendance History, and Punctuality/Session Reports.
 
----
+### 2.3 Student (`student`)
+Personal self-service portal (`🎓 My Attendance Portal`):
+- Displays personal Roll Number, Branch, Year, Semester, Section, Overall Attendance %, Punctuality Rate, **Subject-Wise Classroom Attendance** (Conducted/Attended/Missed/%), Monthly Summary, and scoped Attendance History.
 
-## 3. Real-Time Webcam Attendance Kiosk (OpenCV)
-
-To run a standalone live camera kiosk (e.g. for front-desk or classroom entrance):
-```powershell
-python main.py --live
-```
-- **HUD Indicator Legend:**
-  - 🟢 **Green Box:** Student recognized & attendance recorded! Displays Name, ID, similarity score, and punctuality status.
-  - 🟡 **Amber Box:** Student recognized, but attendance has **already been recorded** for today.
-  - 🔴 **Red Box:** Face unrecognized (similarity < 0.58) or not enrolled.
-- **Exit:** Press `Q` or `ESC` in the camera window.
+### 2.4 Campus Kiosk Operator (`kiosk`)
+Dedicated attendance station (`📸 Live Attendance & Verification` only):
+- Start/stop webcam feed for automated `1:N` attendance or run snapshot/upload verification.
+- Bounding box HUD colors:
+  - **Green**: Verified & attendance marked (`ON TIME` / `LATE` / `VERY LATE`)
+  - **Amber**: Already logged today (duplicate blocked)
+  - **Cyan**: Verifying across consecutive frames (`1/3`, `2/3`)
+  - **Orange**: `UNCERTAIN` (ambiguous match, no attendance recorded)
+  - **Red**: `REJECTED` (unknown face, no attendance recorded)
 
 ---
 
-## 4. Enrolling Students via Command Line
+## 3. CLI Quick Reference
 
-Run:
-```powershell
-python main.py --enroll
-```
-Follow the interactive prompts:
-1. Enter Roll / Student ID (e.g. `DS003`)
-2. Enter Name (e.g. `Alex Johnson`)
-3. Enter Department (e.g. `CSE-DS`)
-4. Enter Year (e.g. `4`)
-5. Confirm Consent (`yes`)
-6. Choose image source:
-   - `1`: Provide path to an image file.
-   - `2`: Capture live portrait with webcam (press `SPACE` to capture, `ESC` to cancel).
-
----
-
-## 5. Performing 1:1 Face Verification
-
-To test if a photo matches a claimed student ID:
-```powershell
-python main.py --verify DS001 data/test_images/test_same_person.jpeg
-```
-
----
-
-## 6. Exporting Attendance Data
-
-To export all verified attendance records to a timestamped CSV:
-```powershell
-python main.py --export
-```
-Files are saved directly to `data/exports/attendance_report_<timestamp>.csv`.
-
----
-
-## 7. Running Model Performance Evaluation
-
-To re-run the benchmark tests and generate updated publication plots:
-```powershell
-python main.py --evaluate
-```
-This updates:
-- `reports/far_frr_tradeoff.png`
-- `reports/similarity_distribution.png`
-- `reports/confusion_matrix.png`
-- `reports/benchmark_metrics.csv`
-- `reports/VERIFICATION_EVALUATION_REPORT.md`
+| Command | Purpose |
+| :--- | :--- |
+| `python main.py --dashboard --https` | Launch HTTPS Streamlit portal |
+| `python main.py --live` | Launch standalone OpenCV live kiosk (`Q`/`ESC` to quit) |
+| `python main.py --enroll` | Interactive student enrollment wizard |
+| `python main.py --verify <ID> <IMAGE>` | 1:1 verification check |
+| `python main.py --image <IMAGE>` | 1:N batch image identification |
+| `python main.py --summary` | Print CLI metrics summary |
+| `python main.py --export` | Export attendance CSV to `data/exports/` |
+| `python main.py --evaluate` | Regenerate FAR/FRR plots & report |

@@ -8,3 +8,17 @@ __pycache__
 .DS_Store
 .idea
 .vscode
+.env
+.env.*
+!.env.example
+certs/*.pem
+certs/*.key
+database/*.db
+data/embeddings/*.npy
+data/enrollment/*.json
+data/photos/
+data/exports/*.csv
+chief-ai/
+*.log
+*.bak
+.system_generated/

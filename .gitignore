@@ -17,6 +17,8 @@ data/embeddings/
 data/embeddings/*.npy
 data/enrollment/
 data/enrollment/*.json
+data/photos/
+data/photos/*.jpg
 database/attendance.db
 database/*.db
 *.npy
@@ -52,3 +54,6 @@ streamlit.stdout.log
 streamlit.stderr.log
 .system_generated/
 data/test_images/
+
+# Unrelated subprojects / local scratch
+chief-ai/

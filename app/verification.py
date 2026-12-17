@@ -12,33 +12,58 @@ EMBEDDINGS_DIR = "data/embeddings"
 
 def get_student_record(student_id: str):
     """Retrieve student profile from database."""
-    if not os.path.exists(DATABASE_PATH):
+    if not student_id or not str(student_id).strip() or not os.path.exists(DATABASE_PATH):
         return None
 
-    conn = sqlite3.connect(DATABASE_PATH)
-    cur = conn.cursor()
-    cur.execute("""
-        SELECT student_id, name, department, year, consent_status
-        FROM students
-        WHERE student_id = ?
-    """, (student_id,))
-    student = cur.fetchone()
-    conn.close()
-    return student
+    conn = None
+    try:
+        conn = sqlite3.connect(DATABASE_PATH, timeout=10.0)
+        conn.execute("PRAGMA foreign_keys = ON")
+        cur = conn.cursor()
+        cur.execute("""
+            SELECT student_id, name, department, year, consent_status
+            FROM students
+            WHERE student_id = ?
+        """, (str(student_id).strip(),))
+        return cur.fetchone()
+    except sqlite3.Error:
+        return None
+    finally:
+        if conn is not None:
+            conn.close()
 
 
 def verify_student(
     student_id: str,
     image_or_path,
     record_on_verify: bool = True,
-    threshold: float = DEFAULT_VERIFICATION_THRESHOLD
+    threshold: float = DEFAULT_VERIFICATION_THRESHOLD,
+    quality_check: bool = True
 ) -> dict:
     """
     1:1 Face Verification:
     Compares the face in image_or_path against the enrolled template of claimed student_id.
+    Validates student ID, consent, enrolled embedding, single-face detection, image quality,
+    and query embedding before computing cosine similarity.
     Logs attendance automatically if verified and record_on_verify=True.
     """
+    if student_id is None or not str(student_id).strip():
+        return {
+            "verified": False,
+            "status": "REJECTED",
+            "message": "Student ID cannot be empty.",
+            "similarity_score": 0.0,
+            "threshold": threshold
+        }
+
     student_id = str(student_id).strip()
+
+    try:
+        thresh_val = float(threshold)
+        if not np.isfinite(thresh_val):
+            thresh_val = DEFAULT_VERIFICATION_THRESHOLD
+    except (TypeError, ValueError):
+        thresh_val = DEFAULT_VERIFICATION_THRESHOLD
 
     # 1. Fetch student info
     student = get_student_record(student_id)
@@ -48,7 +73,7 @@ def verify_student(
             "status": "REJECTED",
             "message": f"Student ID '{student_id}' not found in registry.",
             "similarity_score": 0.0,
-            "threshold": threshold
+            "threshold": thresh_val
         }
 
     s_id, s_name, s_dept, s_year, s_consent = student
@@ -58,10 +83,10 @@ def verify_student(
             "status": "REJECTED",
             "message": f"Student '{student_id}' does not have valid consent.",
             "similarity_score": 0.0,
-            "threshold": threshold
+            "threshold": thresh_val
         }
 
-    # 2. Check enrolled embedding file
+    # 2. Load and validate enrolled embedding file
     enrolled_emb_path = os.path.join(EMBEDDINGS_DIR, f"{student_id}.npy")
     if not os.path.exists(enrolled_emb_path):
         return {
@@ -69,22 +94,49 @@ def verify_student(
             "status": "REJECTED",
             "message": f"Enrolled embedding file missing for {student_id}.",
             "similarity_score": 0.0,
-            "threshold": threshold
+            "threshold": thresh_val
         }
 
-    enrolled_embedding = np.load(enrolled_emb_path)
+    try:
+        enrolled_embedding = np.load(enrolled_emb_path, allow_pickle=False)
+    except Exception as exc:
+        return {
+            "verified": False,
+            "status": "REJECTED",
+            "message": f"Failed to load enrolled embedding for {student_id}: {exc}",
+            "similarity_score": 0.0,
+            "threshold": thresh_val
+        }
 
-    # 3. Extract query face embedding
+    valid_enrolled, valid_enrolled_emb, emb_reason = face_engine.validate_embedding(enrolled_embedding)
+    if not valid_enrolled or valid_enrolled_emb is None:
+        return {
+            "verified": False,
+            "status": "REJECTED",
+            "message": f"Corrupted enrolled embedding for {student_id}: {emb_reason}",
+            "similarity_score": 0.0,
+            "threshold": thresh_val
+        }
+
+    # 3. Decode query image and detect faces safely
     if isinstance(image_or_path, str):
-        if not os.path.exists(image_or_path):
+        if not image_or_path.strip() or not os.path.exists(image_or_path):
             return {
                 "verified": False,
                 "status": "REJECTED",
                 "message": f"Verification image not found: {image_or_path}",
                 "similarity_score": 0.0,
-                "threshold": threshold
+                "threshold": thresh_val
             }
         image = cv2.imread(image_or_path)
+        if image is None:
+            return {
+                "verified": False,
+                "status": "REJECTED",
+                "message": f"Could not decode verification image: {image_or_path}",
+                "similarity_score": 0.0,
+                "threshold": thresh_val
+            }
     elif isinstance(image_or_path, np.ndarray):
         image = image_or_path
     else:
@@ -93,33 +145,67 @@ def verify_student(
             "status": "REJECTED",
             "message": "Invalid verification image format.",
             "similarity_score": 0.0,
-            "threshold": threshold
+            "threshold": thresh_val
         }
 
-    faces = face_engine.detect_faces(image)
+    try:
+        faces = face_engine.detect_faces(image)
+    except (ValueError, TypeError, FileNotFoundError, RuntimeError) as exc:
+        return {
+            "verified": False,
+            "status": "REJECTED",
+            "message": f"Verification face detection error: {exc}",
+            "similarity_score": 0.0,
+            "threshold": thresh_val
+        }
+
     if len(faces) == 0:
         return {
             "verified": False,
             "status": "REJECTED",
             "message": "No face detected in verification image.",
             "similarity_score": 0.0,
-            "threshold": threshold
+            "threshold": thresh_val
         }
 
-    query_embedding = faces[0].embedding
-    if query_embedding is None:
+    if len(faces) > 1:
         return {
             "verified": False,
             "status": "REJECTED",
-            "message": "Could not extract face embedding.",
+            "message": f"Multiple faces ({len(faces)}) detected. Please provide an image with exactly one face for 1:1 verification.",
             "similarity_score": 0.0,
-            "threshold": threshold
+            "threshold": thresh_val
         }
 
-    # 4. Cosine similarity
-    similarity = face_engine.compute_similarity(enrolled_embedding, query_embedding)
-    is_verified = bool(similarity >= threshold)
-    status_str = "VERIFIED" if is_verified else "REJECTED"
+    face = faces[0]
+
+    if quality_check:
+        q_ok, q_msg = face_engine.check_quality(image, face)
+        if not q_ok:
+            return {
+                "verified": False,
+                "status": "REJECTED",
+                "message": f"Quality check failed: {q_msg}",
+                "similarity_score": 0.0,
+                "threshold": thresh_val
+            }
+
+    query_embedding = getattr(face, "embedding", None)
+    valid_query, valid_query_emb, q_reason = face_engine.validate_embedding(query_embedding)
+    if not valid_query or valid_query_emb is None:
+        return {
+            "verified": False,
+            "status": "REJECTED",
+            "message": f"Invalid query face embedding: {q_reason}",
+            "similarity_score": 0.0,
+            "threshold": thresh_val
+        }
+
+    # 4. Cosine similarity verification
+    verify_res = face_engine.verify_1_to_1(valid_query_emb, valid_enrolled_emb, threshold=thresh_val)
+    similarity = verify_res["similarity"]
+    is_verified = verify_res["verified"]
+    status_str = verify_res["status"]
 
     attendance_result = None
     if is_verified and record_on_verify:
@@ -139,9 +225,9 @@ def verify_student(
         "department": s_dept,
         "year": s_year,
         "similarity_score": round(similarity, 4),
-        "threshold": threshold,
+        "threshold": thresh_val,
         "attendance_record": attendance_result,
-        "message": f"Face {status_str} with similarity score {similarity:.4f} (Threshold: {threshold})."
+        "message": f"Face {status_str} with similarity score {similarity:.4f} (Threshold: {thresh_val})."
     }
 
 

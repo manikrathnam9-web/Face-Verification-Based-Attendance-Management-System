@@ -12,15 +12,19 @@ Tests:
 """
 
 import os
+import shutil
 import sys
+import tempfile
 import unittest
 import time
 from datetime import datetime, timezone
+from unittest.mock import patch
 
 PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
+import app.auth as auth
 from app.auth import (
     hash_password,
     verify_user,
@@ -40,6 +44,12 @@ class TestCybersecurityAndHTTPS(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
+        # Isolate auth DB in a temp directory so security tests never write audit/user rows to production DB
+        cls.tmp_dir = tempfile.mkdtemp(prefix="sec_https_test_")
+        cls.tmp_db = os.path.join(cls.tmp_dir, "attendance.db")
+        cls.db_patcher = patch.object(auth, "DATABASE_PATH", cls.tmp_db)
+        cls.db_patcher.start()
+
         # Set controlled test credentials in environment
         cls.test_admin_pw = "SecTestAdminPass@2026!"
         cls.test_kiosk_pw = "SecTestKioskPass@2026!"
@@ -52,6 +62,8 @@ class TestCybersecurityAndHTTPS(unittest.TestCase):
 
     @classmethod
     def tearDownClass(cls):
+        cls.db_patcher.stop()
+        shutil.rmtree(cls.tmp_dir, ignore_errors=True)
         if cls.orig_admin_pw is not None:
             os.environ["ADMIN_PASSWORD"] = cls.orig_admin_pw
         else:
@@ -213,7 +225,7 @@ class TestCybersecurityAndHTTPS(unittest.TestCase):
             name="Test Non-Consent Student",
             department="CSE",
             year="4th Year",
-            image_or_path="data/test_images/DS001_verify_01.jpeg",
+            image_or_path="synthetic_nonexistent_test_frame.jpg",
             consent="no"
         )
         self.assertFalse(res_no_consent["success"])

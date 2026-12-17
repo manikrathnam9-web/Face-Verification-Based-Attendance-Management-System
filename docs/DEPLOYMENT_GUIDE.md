@@ -1,244 +1,102 @@
-# Production Deployment Guide
+# Deployment Guide
 ## KPRIT Face Verification-Based Smart Attendance System
 
 ---
 
-## Overview
+## 1. Environment Configuration
 
-This guide outlines **four deployment options** to launch the Smart Attendance System as a secure, live website:
-1. **Option 1: Streamlit Community Cloud (Free, 1-Click Hosting)** — Best for project presentations, external access, and testing.
-2. **Option 2: Cloud Virtual Machine (AWS EC2, DigitalOcean, Azure) with Nginx + HTTPS** — Best for official college web hosting with a custom domain (e.g. `attendance.kprit.ac.in`).
-3. **Option 3: Docker & Docker Compose** — Best for containerized, portable server hosting.
-4. **Option 4: KPRIT Campus LAN / Intranet Hosting** — Best for local campus deployment on college Wi-Fi without internet egress.
-
----
-
-## 🔒 Security Credentials & Access Management
-
-The system enforces strict role-based authentication (`PBKDF2-HMAC-SHA256` with individual salts and 100,000 iterations). Credentials are read exclusively from environment variables or a `.env` file; no hardcoded default fallback passwords are provided.
-
-| Role | Username Variable | Password Variable | Permissions |
-| :--- | :--- | :--- | :--- |
-| **Faculty / Admin** | `ADMIN_USERNAME` (`admin`) | `ADMIN_PASSWORD` (Required) | Full administrative access: Analytics, Enrollment, Roster, CSV Export, Threshold Evaluation. |
-| **Campus Kiosk** | `KIOSK_USERNAME` (`kiosk`) | `KIOSK_PASSWORD` (Required) | Restricted self-service mode: Camera Attendance only. Student records and admin tools are hidden. |
-
-> [!IMPORTANT]
-> **Environment Variables Required:** Before starting the application, set `ADMIN_PASSWORD` and `KIOSK_PASSWORD` in your `.env` file (or host environment). If either variable is missing, the portal will fail safely with an authentication configuration alert rather than allowing unauthorized access or defaulting to known credentials.
-
----
-
-## Option 1: Free Cloud Deployment (Streamlit Community Cloud)
-
-Streamlit Community Cloud allows free 24/7 web hosting directly from your GitHub repository.
-
-### Step-by-Step:
-1. **Push Code to GitHub:**
-   ```bash
-   git init
-   git add .
-   git commit -m "KPRIT Smart Attendance Production Release"
-   git remote add origin https://github.com/<your-username>/Face_Verification_Attendance.git
-   git branch -M main
-   git push -u origin main
-   ```
-
-2. **Sign in to Streamlit Cloud:**
-   - Navigate to [share.streamlit.io](https://share.streamlit.io/) and log in with your GitHub account.
-
-3. **Deploy the App:**
-   - Click **"New App"**.
-   - Select your repository: `<your-username>/Face_Verification_Attendance`.
-   - Set **Branch:** `main`.
-   - Set **Main file path:** `app/dashboard.py`.
-   - Under **Advanced Settings**, select **Python 3.11**.
-   - Click **Deploy!**
-
-4. **Access Your Live Website:**
-   - Within 2-3 minutes, your app is live at `https://<your-app-name>.streamlit.app` with automatic HTTPS (SSL enabled for camera permissions).
-
----
-
-## Option 2: Production Cloud VPS (AWS EC2 / DigitalOcean / Azure)
-
-Deploying on a dedicated Linux VPS (Ubuntu 22.04 / 24.04) with **Nginx Reverse Proxy**, **Systemd Daemon**, and **Let's Encrypt SSL (HTTPS)**.
-
-### Architecture:
-```
-Client Browser (HTTPS) ---> Nginx Reverse Proxy (Port 443) ---> Streamlit (Port 8501)
-```
-
-### Step 1: Server Setup & Dependencies
-```bash
-# Update Ubuntu packages
-sudo apt update && sudo apt upgrade -y
-
-# Install Python, Nginx, Git, and OpenCV libraries
-sudo apt install -y python3-pip python3-venv git nginx certbot python3-certbot-nginx \
-    libgl1 libglib2.0-0 libgomp1 build-essential
-```
-
-### Step 2: Clone Repository & Virtual Environment
-```bash
-# Clone to /var/www/
-cd /var/www
-sudo git clone https://github.com/<your-username>/Face_Verification_Attendance.git attendance
-sudo chown -R $USER:$USER /var/www/attendance
-cd /var/www/attendance
-
-# Create virtual environment
-python3 -m venv .venv
-source .venv/bin/activate
-pip install --upgrade pip
-pip install -r requirements.txt
-```
-
-### Step 3: Configure Systemd Service (Auto-Start & 24/7 Uptime)
-Create service file:
-```bash
-sudo nano /etc/systemd/system/attendance.service
-```
-Paste configuration:
+Copy `.env.example` to `.env` and populate secrets before running locally or in containers:
 ```ini
-[Unit]
-Description=KPRIT Smart Attendance Web Service
-After=network.target
-
-[Service]
-User=ubuntu
-WorkingDirectory=/var/www/attendance
-ExecStart=/var/www/attendance/.venv/bin/streamlit run app/dashboard.py --server.port=8501 --server.address=127.0.0.1
-Restart=always
-RestartSec=5
-
-[Install]
-WantedBy=multi-user.target
+ADMIN_USERNAME=admin
+ADMIN_PASSWORD=<strong-unique-admin-password>
+KIOSK_USERNAME=kiosk
+KIOSK_PASSWORD=<strong-unique-kiosk-password>
+SESSION_TIMEOUT_MINUTES=30
+SHOW_EVAL_CREDENTIALS=false
+VERIFICATION_THRESHOLD=0.58
+MIN_MARGIN=0.05
+CONSECUTIVE_FRAMES=3
+WEBCAM_INDEX=0
+ATTENDANCE_START_TIME=09:00:00
+ON_TIME_CUTOFF_TIME=09:30:00
+LATE_CUTOFF_TIME=09:40:00
 ```
-Enable and start service:
-```bash
-sudo systemctl daemon-reload
-sudo systemctl enable attendance
-sudo systemctl start attendance
-sudo systemctl status attendance
-```
-
-### Step 4: Configure Nginx Reverse Proxy
-```bash
-sudo nano /etc/nginx/sites-available/attendance
-```
-Paste configuration (replace `attendance.kprit.ac.in` with your domain or server IP):
-```nginx
-server {
-    listen 80;
-    server_name attendance.kprit.ac.in;
-
-    location / {
-        proxy_pass http://127.0.0.1:8501;
-        proxy_http_version 1.1;
-        proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header Connection "upgrade";
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
-        proxy_read_timeout 86400;
-    }
-}
-```
-Enable Nginx site:
-```bash
-sudo ln -s /etc/nginx/sites-available/attendance /etc/nginx/sites-enabled/
-sudo nginx -t
-sudo systemctl restart nginx
-```
-
-### Step 5: Enable Free HTTPS (SSL Certificate)
-> Modern browsers require HTTPS to grant camera permissions!
-```bash
-sudo certbot --nginx -d attendance.kprit.ac.in
-```
-
-Your system is now live at `https://attendance.kprit.ac.in`!
+Missing `ADMIN_PASSWORD` or `KIOSK_PASSWORD` safely halts startup with `AuthenticationConfigurationError`.
 
 ---
 
-## Option 3: Docker & Docker Compose Deployment
+## 2. Local Execution (Windows / Linux)
 
-If your server has Docker installed, you can launch the entire stack in one command.
-
-### 1. Build and Run Container
-```bash
-# Clone repository
-git clone https://github.com/<your-username>/Face_Verification_Attendance.git
-cd Face_Verification_Attendance
-
-# Start in background
-docker compose up -d --build
+### HTTP (Local Development Only)
+```powershell
+.\.venv\Scripts\python.exe main.py --dashboard
 ```
 
-### 2. Verify Container Status
-```bash
-docker compose ps
-docker compose logs -f
+### HTTPS / TLS (Recommended for Browser Camera Permissions)
+```powershell
+.\.venv\Scripts\python.exe run_https.py
+# or:
+.\.venv\Scripts\python.exe main.py --dashboard --https
 ```
-
-### 3. Access
-Open `http://<server-ip>:8501` in your browser. All facial embeddings and attendance databases persist on the host machine in `./data` and `./database`.
+- Auto-generates RSA-2048 self-signed certificates (`certs/cert.pem`, `certs/key.pem`) via `scripts/generate_ssl_certs.py` if missing.
+- **Self-Signed Certificate Notice**: Browsers show an initial security warning on `https://localhost:8501` unless trusted via `scripts/trust_cert_windows.bat` or replaced with CA-signed certificates (e.g., Let's Encrypt).
 
 ---
 
-## Option 4: KPRIT Campus LAN / Intranet Hosting
+## 3. Docker & Nginx TLS Deployment
 
-Run the system on a college laboratory workstation and allow faculty tablets/laptops connected to the **KPRIT Wi-Fi** network to access the portal.
-
-### 1. Find Your Host Machine's Local IP Address
-In PowerShell:
-```powershell
-ipconfig
-# Look for IPv4 Address (e.g. 192.168.1.45 or 10.0.x.x)
+### Architecture
+```text
+Client Browser (HTTPS :443 / HTTP :80 -> 301 HTTPS)
+   └── nginx-proxy (nginx:alpine, TLS 1.2/1.3 termination)
+         └── smart-attendance (python:3.11-slim, Streamlit HTTP :8501)
+               ├── ./data:/app/data
+               ├── ./database:/app/database
+               ├── ./reports:/app/reports
+               └── insightface_models:/root/.insightface
 ```
 
-### 2. Allow Inbound Traffic on Port 8501 (Windows Firewall)
-Run PowerShell as Administrator:
-```powershell
-New-NetFirewallRule -DisplayName "KPRIT Smart Attendance" -Direction Inbound -LocalPort 8501 -Protocol TCP -Action Allow
-```
+### Container Hardening Highlights
+- `.dockerignore` excludes `.env`, `certs/*.pem`, `certs/*.key`, `database/*.db`, `data/embeddings/*.npy`, `data/enrollment/*.json`, `data/exports/*.csv`, and `chief-ai/`.
+- `Dockerfile` runs Streamlit internally over HTTP (`--server.sslCertFile="" --server.sslKeyFile=""`) so Nginx handles TLS termination cleanly and `HEALTHCHECK` succeeds on `http://localhost:8501/_stcore/health`, with `STOPSIGNAL SIGTERM` for graceful shutdown.
+- `docker-compose.yml` loads `.env` via `env_file: - .env` and persists InsightFace `buffalo_l` models in a named Docker volume (`insightface_models`).
 
-### 3. Start the Server
-```powershell
-.\.venv\Scripts\python.exe -m streamlit run app/dashboard.py --server.port=8501 --server.address=0.0.0.0
-```
-
-### 4. Connect from Any Campus Device
-From any tablet, phone, or laptop connected to the college Wi-Fi:
-```
-http://192.168.1.45:8501
-```
-
-> [!NOTE]
-> **Camera Permission on LAN (HTTP):**
-> Chrome blocks camera access over plain HTTP unless it is `localhost` or explicitly allowed.
-> To allow camera access on tablets connecting via LAN IP:
-> 1. In Chrome on the client device, go to: `chrome://flags/#unsafely-treat-insecure-origin-as-secure`
-> 2. Add `http://192.168.1.45:8501` and click **Enable**.
-> 3. Restart Chrome.
+### Startup Commands & Local Docker Status
+1. Ensure `.env` (defining `ADMIN_PASSWORD` and `KIOSK_PASSWORD` for clean first-admin bootstrap) and `certs/cert.pem` + `certs/key.pem` exist (`python main.py --generate-certs` for local/staging).
+2. Confirm clean data folders (`data/embeddings/`, `data/enrollment/`, `data/exports/`, `data/test_images/`) and initialized empty `database/attendance.db`.
+3. Build and start:
+   ```bash
+   docker compose up -d --build
+   docker compose ps
+   docker compose logs -f smart-attendance
+   ```
+4. Optional fast model seeding (avoids slow initial download inside container when host cache exists):
+   ```powershell
+   docker cp "$env:USERPROFILE\.insightface\models\buffalo_l" kprit_smart_attendance:/root/.insightface/models/buffalo_l
+   ```
+5. **Docker Verification Status (Verified Post-Cleanup on Docker Engine `29.10.2` / Docker Compose `v5.8.1`)**:
+   - **Image Build & Startup**: Rebuilt `face_verification_attendance-smart-attendance:latest` (`python:3.11-slim`) via `docker compose up -d --build`; `kprit_smart_attendance` reached `(healthy)` status (`/_stcore/health`) and `kprit_attendance_nginx` (`nginx:alpine`) started on ports `80` and `443`.
+   - **Volume & Bind-Mount Audit**: `docker volume ls` confirmed only `face_verification_attendance_insightface_models` (`/root/.insightface` weights only), while `./data`, `./database`, and `./reports` bind mounts verified zero students, zero attendance rows, and empty `data/` subfolders inside `/app`.
+   - **In-Container CPU Inference & Restart Persistence**: `FaceEngine().initialize()` + `w600k_r50.onnx` `get_feat()` passed on `CPUExecutionProvider` (`(512,)` valid embedding). Across `docker compose restart smart-attendance`, `kprit_smart_attendance` returned to `(healthy)`, database counts remained `{students: 0, attendance: 0, users: 2, auth_audit_logs: 0}`, HTTP `:80` redirected `301`, and `https://localhost/_stcore/health` returned `200 ok`.
+   - External cloud/VPS deployment with a trusted CA/Let's Encrypt certificate remains target-environment specific.
 
 ---
 
-## 🛠️ Maintenance & Backup
+## 4. Database Persistence, Backup & Restore
 
-### 1. Database Backup
-To backup all student profiles, attendance history, and user credentials:
-```powershell
-# Windows
-Copy-Item database/attendance.db "database/backup_$(Get-Date -Format 'yyyyMMdd').db"
+- Persistent directories: `database/attendance.db` (`19` tables), `data/enrollment/`, `data/embeddings/`, `data/photos/`, `data/exports/`.
+- Online backup command:
+  ```powershell
+  .\.venv\Scripts\python.exe -c "from app.attendance import backup_database; print(backup_database())"
+  ```
+- Pre-Phase-6 backup preserved at `database/attendance_pre_phase6_backup.db`.
+- Restore: Stop application services, copy the desired backup `.db` over `database/attendance.db`, and verify row counts before restarting.
 
-# Linux
-cp database/attendance.db database/backup_$(date +%Y%m%d).db
-```
+---
 
-### 2. Exporting Attendance Data
-Use the master CLI to export attendance anytime:
-```powershell
-python main.py --export
-```
-Output files are saved to `data/exports/`.
+## 5. Production Checklist
+- [ ] Set strong unique `ADMIN_PASSWORD` and `KIOSK_PASSWORD` in `.env` (never commit `.env`).
+- [ ] Keep `SHOW_EVAL_CREDENTIALS=false`.
+- [ ] Replace self-signed certs in `certs/` with trusted CA/Let's Encrypt certificates for public/campus domains.
+- [ ] Verify `buffalo_l` model availability inside container/host `~/.insightface/models/buffalo_l`.
+- [ ] Schedule regular backups of `database/attendance.db` and `data/embeddings/`.
