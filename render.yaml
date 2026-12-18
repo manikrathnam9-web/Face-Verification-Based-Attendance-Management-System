@@ -7,7 +7,7 @@ services:
     plan: free
     dockerfilePath: ./Dockerfile
     healthCheckPath: /_stcore/health
-    autoDeploy: false
+    autoDeploy: true
     envVars:
       - key: PUBLIC_DEMO_MODE
         value: "true"
