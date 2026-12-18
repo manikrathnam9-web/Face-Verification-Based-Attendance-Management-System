@@ -31,6 +31,8 @@ class TestPublicDemoMode(unittest.TestCase):
                 "ATTENDANCE_DB_PATH": self.tmp_db,
                 "ADMIN_PASSWORD": "DemoAdminPassword#2026",
                 "KIOSK_PASSWORD": "DemoKioskPassword#2026",
+                "DEMO_FACULTY_PASSWORD": "DemoFacultyPassword#2026",
+                "DEMO_STUDENT_PASSWORD": "DemoStudentPassword#2026",
             },
         )
         self.env_patch.start()
@@ -82,6 +84,15 @@ class TestPublicDemoMode(unittest.TestCase):
         for r in (enr_res, att_res, ses_res, usr_res):
             self.assertFalse(r["success"])
             self.assertTrue(r.get("demo_blocked"))
+
+        # Verify env-provisioned demo_faculty and demo_student accounts authenticate cleanly
+        fac_user = auth.verify_user("demo_faculty", "DemoFacultyPassword#2026")
+        stu_user = auth.verify_user("demo_student", "DemoStudentPassword#2026")
+        self.assertIsNotNone(fac_user)
+        self.assertEqual(fac_user["role"], "faculty")
+        self.assertIsNotNone(stu_user)
+        self.assertEqual(stu_user["role"], "student")
+        self.assertEqual(stu_user["linked_student_id"], "DEMO_01")
 
 
 if __name__ == "__main__":

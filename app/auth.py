@@ -338,16 +338,24 @@ def get_auth_audit_logs(limit: int = 100, actor_role: str = "admin") -> list[dic
         conn.close()
 
 
-def _sync_env_bootstrap_account(cur, uname: str, raw_pw: str, role: str, full_name: str, created_at: str) -> None:
+def _sync_env_bootstrap_account(
+    cur,
+    uname: str,
+    raw_pw: str,
+    role: str,
+    full_name: str,
+    created_at: str,
+    linked_student_id: str = None,
+) -> None:
     """Insert or sync env-configured bootstrap account only when hash differs."""
     cur.execute("SELECT password_hash, salt FROM users WHERE username = ?", (uname,))
     row = cur.fetchone()
     if row is None:
         p_hash, p_salt = hash_password(raw_pw)
         cur.execute("""
-            INSERT INTO users (username, password_hash, salt, role, full_name, created_at, is_active)
-            VALUES (?, ?, ?, ?, ?, ?, 1)
-        """, (uname, p_hash, p_salt, role, full_name, created_at))
+            INSERT INTO users (username, password_hash, salt, role, full_name, created_at, is_active, linked_student_id)
+            VALUES (?, ?, ?, ?, ?, ?, 1, ?)
+        """, (uname, p_hash, p_salt, role, full_name, created_at, linked_student_id))
     else:
         stored_hash, stored_salt = row
         check_hash, _ = hash_password(raw_pw, stored_salt)
@@ -355,9 +363,9 @@ def _sync_env_bootstrap_account(cur, uname: str, raw_pw: str, role: str, full_na
             new_hash, new_salt = hash_password(raw_pw)
             cur.execute("""
                 UPDATE users
-                SET password_hash = ?, salt = ?, is_active = 1
+                SET password_hash = ?, salt = ?, is_active = 1, linked_student_id = COALESCE(?, linked_student_id)
                 WHERE username = ?
-            """, (new_hash, new_salt, uname))
+            """, (new_hash, new_salt, linked_student_id, uname))
 
 
 def init_auth_db():
@@ -372,6 +380,19 @@ def init_auth_db():
         created_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         _sync_env_bootstrap_account(cur, ADMIN_USERNAME, admin_password, "admin", "KPRIT Administrator", created_at)
         _sync_env_bootstrap_account(cur, KIOSK_USERNAME, kiosk_password, "kiosk", "Campus Attendance Kiosk", created_at)
+
+        if is_public_demo_mode():
+            demo_fac_pw = str(os.getenv("DEMO_FACULTY_PASSWORD") or "").strip()
+            demo_stu_pw = str(os.getenv("DEMO_STUDENT_PASSWORD") or "").strip()
+            if demo_fac_pw:
+                _sync_env_bootstrap_account(
+                    cur, "demo_faculty", demo_fac_pw, "faculty", "Dr. A. Demo (Synthetic)", created_at
+                )
+            if demo_stu_pw:
+                _sync_env_bootstrap_account(
+                    cur, "demo_student", demo_stu_pw, "student", "Aarav Demo (Synthetic)", created_at,
+                    linked_student_id="DEMO_01",
+                )
 
         conn.commit()
     finally:

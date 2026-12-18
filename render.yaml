@@ -4,6 +4,7 @@ services:
   - type: web
     name: kprit-smart-attendance-demo
     runtime: docker
+    plan: free
     dockerfilePath: ./Dockerfile
     healthCheckPath: /_stcore/health
     autoDeploy: false

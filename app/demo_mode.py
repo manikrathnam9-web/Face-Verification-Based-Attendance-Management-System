@@ -96,8 +96,8 @@ def seed_synthetic_demo_dataset(db_path: str) -> None:
         cur.execute(
             """
             INSERT OR IGNORE INTO faculty (
-                faculty_id, full_name, email, department, designation, is_active, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, 1, ?, ?)
+                faculty_id, full_name, email, department, designation, linked_username, is_active, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, 'demo_faculty', 1, ?, ?)
             """,
             ("FAC_DEMO_01", "Dr. A. Demo (Synthetic)", "faculty.demo@example.invalid", "CSE-DS", "Professor", now_ts, now_ts),
         )
@@ -108,6 +108,14 @@ def seed_synthetic_demo_dataset(db_path: str) -> None:
             ) VALUES (?, ?, ?, ?, ?, ?, 4, 1, ?)
             """,
             ("SUB_DEMO_AI", "CS701D", "Applied AI & Computer Vision (Demo)", "CSE", "CSE-DS", "7", now_ts),
+        )
+        cur.execute(
+            """
+            INSERT OR IGNORE INTO faculty_subject_assignments (
+                faculty_id, subject_id, classroom_id, branch, semester, section, academic_year, is_active, created_at
+            ) VALUES ('FAC_DEMO_01', 'SUB_DEMO_AI', 'CR_DEMO_101', 'CSE-DS', '7', 'A', '2023-2027', 1, ?)
+            """,
+            (now_ts,),
         )
 
         demo_students = [

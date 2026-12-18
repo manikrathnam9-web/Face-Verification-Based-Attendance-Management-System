@@ -942,6 +942,8 @@ st.markdown("""
 
 # Initialize databases
 create_database()
+if is_public_demo_mode():
+    seed_synthetic_demo_dataset(DATABASE_PATH)
 try:
     init_auth_db()
 except AuthenticationConfigurationError as e:
