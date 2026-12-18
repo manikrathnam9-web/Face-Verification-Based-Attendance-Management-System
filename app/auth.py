@@ -851,6 +851,49 @@ def render_login_screen():
             0%, 100% { transform: translateY(0px) translateX(0px); opacity: 0.35; }
             50% { transform: translateY(-16px) translateX(8px); opacity: 0.72; }
         }
+        @keyframes kpritLogoSpinY {
+            0% {
+                transform: rotateY(0deg);
+                filter: drop-shadow(0 0 5px rgba(6, 182, 212, 0.22));
+            }
+            50% {
+                transform: rotateY(180deg);
+                filter: drop-shadow(0 0 14px rgba(34, 211, 238, 0.58));
+            }
+            100% {
+                transform: rotateY(360deg);
+                filter: drop-shadow(0 0 5px rgba(6, 182, 212, 0.22));
+            }
+        }
+        @keyframes kpritRingSpin {
+            from { transform: translate(-50%, -50%) rotate(0deg); }
+            to { transform: translate(-50%, -50%) rotate(360deg); }
+        }
+        @keyframes kpritRingSpinReverse {
+            from { transform: translate(-50%, -50%) rotate(360deg); }
+            to { transform: translate(-50%, -50%) rotate(0deg); }
+        }
+        @keyframes kpritScanBeam {
+            0% { top: 10%; opacity: 0.18; }
+            15% { opacity: 0.95; }
+            50% { top: 84%; opacity: 1; }
+            85% { opacity: 0.95; }
+            100% { top: 10%; opacity: 0.18; }
+        }
+        @keyframes kpritFaceGlowPulse {
+            0%, 100% {
+                filter: drop-shadow(0 0 8px rgba(34, 211, 238, 0.35));
+                opacity: 0.94;
+            }
+            50% {
+                filter: drop-shadow(0 0 18px rgba(56, 189, 248, 0.68));
+                opacity: 1;
+            }
+        }
+        @keyframes kpritScannerDot {
+            0%, 100% { transform: translateY(0px) scale(0.9); opacity: 0.35; }
+            50% { transform: translateY(-10px) scale(1.15); opacity: 0.85; }
+        }
 
         .stApp {
             background: radial-gradient(circle at 12% 18%, rgba(37, 99, 235, 0.24) 0%, transparent 45%),
@@ -929,12 +972,177 @@ def render_login_screen():
             margin-bottom: 1.25rem;
         }
 
-        /* Biometric Graphic Container */
-        .biometric-illustration-box {
+        /* Fixed Rectangular KPRIT Logo Box + Smooth 3D Y-Axis Rotation */
+        .kprit-logo-box {
+            background: rgba(255, 255, 255, 0.96);
+            padding: 8px 10px;
+            border-radius: 14px;
+            border: 1.5px solid rgba(6, 182, 212, 0.48);
+            box-shadow: 0 8px 20px rgba(0, 0, 0, 0.35), 0 0 16px rgba(6, 182, 212, 0.18);
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            flex-shrink: 0;
+            perspective: 720px;
+            transition: border-color 0.25s ease, box-shadow 0.25s ease;
+        }
+        .kprit-logo-box:hover {
+            border-color: rgba(34, 211, 238, 0.85);
+            box-shadow: 0 10px 24px rgba(0, 0, 0, 0.42), 0 0 22px rgba(34, 211, 238, 0.42);
+        }
+        .kprit-logo-spin {
+            width: 68px;
+            height: 78px;
+            object-fit: contain;
+            display: block;
+            transform-style: preserve-3d;
+            backface-visibility: visible;
+            animation: kpritLogoSpinY 9s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+            will-change: transform, filter;
+        }
+        .kprit-logo-box:hover .kprit-logo-spin {
+            filter: drop-shadow(0 0 18px rgba(34, 211, 238, 0.78));
+        }
+
+        /* Futuristic AI Face Scanner Panel */
+        .biometric-scanner-panel {
+            position: relative;
+            display: grid;
+            grid-template-columns: minmax(185px, 215px) 1fr;
+            gap: 1rem;
+            align-items: center;
             margin-bottom: 1.25rem;
-            box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.5);
-            border-radius: 12px;
+            padding: 1rem 1.15rem;
+            border-radius: 14px;
+            background:
+                radial-gradient(circle at 28% 50%, rgba(37, 99, 235, 0.24) 0%, rgba(7, 17, 36, 0.92) 62%),
+                linear-gradient(135deg, #071124 0%, #0b1730 55%, #071124 100%);
+            border: 1px solid rgba(34, 211, 238, 0.34);
+            box-shadow: 0 14px 32px -10px rgba(0, 0, 0, 0.7), inset 0 0 28px rgba(37, 99, 235, 0.14);
             overflow: hidden;
+        }
+        .kprit-scanner-stage {
+            position: relative;
+            width: 196px;
+            height: 196px;
+            margin: 0 auto;
+            border-radius: 12px;
+            background: radial-gradient(circle at 50% 50%, rgba(34, 211, 238, 0.11) 0%, rgba(7, 17, 36, 0.55) 70%, transparent 100%);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            overflow: hidden;
+        }
+        .kprit-scanner-ring {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            width: 176px;
+            height: 176px;
+            border-radius: 9999px;
+            border: 1.5px dashed rgba(34, 211, 238, 0.52);
+            border-top-color: #38bdf8;
+            border-right-color: rgba(37, 99, 235, 0.75);
+            animation: kpritRingSpin 14s linear infinite;
+            pointer-events: none;
+        }
+        .kprit-scanner-ring-inner {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            width: 152px;
+            height: 152px;
+            border-radius: 9999px;
+            border: 1px solid rgba(56, 189, 248, 0.25);
+            border-left-color: rgba(34, 211, 238, 0.75);
+            animation: kpritRingSpinReverse 10s linear infinite;
+            pointer-events: none;
+        }
+        .kprit-face-mesh-img {
+            position: relative;
+            z-index: 2;
+            width: 138px;
+            height: 156px;
+            object-fit: contain;
+            display: block;
+            animation: kpritFaceGlowPulse 3.6s ease-in-out infinite;
+        }
+        .kprit-scan-beam {
+            position: absolute;
+            left: 16%;
+            right: 16%;
+            height: 3px;
+            z-index: 3;
+            border-radius: 9999px;
+            background: linear-gradient(90deg, transparent 0%, #22d3ee 25%, #67e8f9 50%, #3b82f6 75%, transparent 100%);
+            box-shadow: 0 0 12px 2px rgba(34, 211, 238, 0.75), 0 0 24px 4px rgba(37, 99, 235, 0.45);
+            animation: kpritScanBeam 3.2s ease-in-out infinite;
+            pointer-events: none;
+        }
+        .kprit-scan-dot {
+            position: absolute;
+            border-radius: 9999px;
+            background: rgba(56, 189, 248, 0.85);
+            box-shadow: 0 0 8px rgba(34, 211, 238, 0.8);
+            animation: kpritScannerDot 4.5s ease-in-out infinite;
+            pointer-events: none;
+            z-index: 1;
+        }
+        .kprit-tech-panel {
+            display: flex;
+            flex-direction: column;
+            gap: 0.45rem;
+            min-width: 0;
+        }
+        .kprit-tech-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            flex-wrap: wrap;
+        }
+        .kprit-tech-title {
+            font-size: 0.76rem;
+            font-weight: 700;
+            letter-spacing: 0.07em;
+            text-transform: uppercase;
+            color: #38bdf8;
+        }
+        .kprit-tech-status {
+            font-size: 0.7rem;
+            font-weight: 700;
+            color: #34d399;
+            letter-spacing: 0.05em;
+        }
+        .kprit-tech-list {
+            display: grid;
+            grid-template-columns: 1fr;
+            gap: 0.32rem;
+            margin: 0;
+            padding: 0;
+            list-style: none;
+        }
+        .kprit-tech-item {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 8px;
+            font-size: 0.75rem;
+            line-height: 1.35;
+            color: #cbd5e1;
+            padding: 0.24rem 0.5rem;
+            border-radius: 6px;
+            background: rgba(15, 23, 42, 0.62);
+            border: 1px solid rgba(56, 189, 248, 0.14);
+        }
+        .kprit-tech-key {
+            color: #94a3b8;
+            font-weight: 500;
+        }
+        .kprit-tech-val {
+            color: #e0f2fe;
+            font-weight: 600;
+            text-align: right;
         }
 
         /* 4 Feature Highlights Grid */
@@ -1238,6 +1446,26 @@ def render_login_screen():
             .features-grid {
                 grid-template-columns: 1fr !important;
             }
+            .biometric-scanner-panel {
+                grid-template-columns: 1fr !important;
+                text-align: left;
+            }
+            .kprit-scanner-stage {
+                width: 172px;
+                height: 172px;
+            }
+            .kprit-scanner-ring {
+                width: 156px;
+                height: 156px;
+            }
+            .kprit-scanner-ring-inner {
+                width: 134px;
+                height: 134px;
+            }
+            .kprit-face-mesh-img {
+                width: 122px;
+                height: 138px;
+            }
             [data-testid="stHorizontalBlock"] {
                 flex-direction: column-reverse !important;
                 gap: 1.5rem !important;
@@ -1296,10 +1524,8 @@ def render_login_screen():
     with col_left:
         logo_data = get_logo_base64()
         logo_html = (
-            f'<div style="background: rgba(255, 255, 255, 0.96); padding: 8px 10px; border-radius: 14px; '
-            f'border: 1.5px solid rgba(6, 182, 212, 0.45); box-shadow: 0 8px 20px rgba(0,0,0,0.35); '
-            f'display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;">'
-            f'<img src="{logo_data}" style="width: 68px; height: 78px; object-fit: contain; display: block;" alt="KPRIT Logo" />'
+            f'<div class="kprit-logo-box">'
+            f'<img class="kprit-logo-spin" src="{logo_data}" alt="KPRIT Logo" />'
             f'</div>'
         ) if logo_data else ''
 
@@ -1335,54 +1561,81 @@ def render_login_screen():
         </p>
         """)
 
-        # Biometric Face Illustration Graphic (Base64 SVG <img> so Streamlit st.html never strips <svg>)
-        _hud_svg = """<svg viewBox="0 0 520 156" width="520" height="156" xmlns="http://www.w3.org/2000/svg">
+        # Futuristic AI Wireframe Face Scanner (Watermark-free inline SVG + CSS beam/ring/particle animations)
+        _face_wireframe_svg = """<svg viewBox="0 0 200 220" width="200" height="220" xmlns="http://www.w3.org/2000/svg">
             <defs>
-                <pattern id="hud-grid" width="20" height="20" patternUnits="userSpaceOnUse">
-                    <path d="M 20 0 L 0 0 0 20" fill="none" stroke="rgba(56, 189, 248, 0.08)" stroke-width="1"/>
-                </pattern>
-                <linearGradient id="scan-glow" x1="0" y1="0" x2="1" y2="0">
-                    <stop offset="0%" stop-color="#38bdf8" stop-opacity="0"/>
-                    <stop offset="50%" stop-color="#38bdf8" stop-opacity="0.95"/>
-                    <stop offset="100%" stop-color="#38bdf8" stop-opacity="0"/>
+                <linearGradient id="face-wire" x1="0" y1="0" x2="1" y2="1">
+                    <stop offset="0%" stop-color="#67e8f9"/>
+                    <stop offset="55%" stop-color="#38bdf8"/>
+                    <stop offset="100%" stop-color="#2563eb"/>
                 </linearGradient>
+                <radialGradient id="face-core" cx="50%" cy="46%" r="50%">
+                    <stop offset="0%" stop-color="rgba(34, 211, 238, 0.24)"/>
+                    <stop offset="100%" stop-color="rgba(37, 99, 235, 0)"/>
+                </radialGradient>
             </defs>
-            <rect width="520" height="156" rx="12" fill="rgba(11, 18, 32, 0.82)" stroke="rgba(6, 182, 212, 0.30)" stroke-width="1"/>
-            <rect width="520" height="156" fill="url(#hud-grid)" rx="12"/>
-            <path d="M 16 32 L 16 14 L 34 14" fill="none" stroke="#06b6d4" stroke-width="2.5" stroke-linecap="round"/>
-            <path d="M 504 32 L 504 14 L 486 14" fill="none" stroke="#06b6d4" stroke-width="2.5" stroke-linecap="round"/>
-            <path d="M 16 124 L 16 142 L 34 142" fill="none" stroke="#06b6d4" stroke-width="2.5" stroke-linecap="round"/>
-            <path d="M 504 124 L 504 142 L 486 142" fill="none" stroke="#06b6d4" stroke-width="2.5" stroke-linecap="round"/>
-            <rect x="195" y="14" width="130" height="128" rx="14" fill="none" stroke="rgba(56, 189, 248, 0.38)" stroke-width="1.5" stroke-dasharray="4 4"/>
-            <circle cx="260" cy="78" r="46" fill="none" stroke="rgba(37, 99, 235, 0.42)" stroke-width="1.5"/>
-            <circle cx="242" cy="68" r="3.5" fill="#38bdf8"/>
-            <circle cx="278" cy="68" r="3.5" fill="#38bdf8"/>
-            <circle cx="260" cy="83" r="3" fill="#06b6d4"/>
-            <circle cx="246" cy="103" r="2.5" fill="#38bdf8"/>
-            <circle cx="274" cy="103" r="2.5" fill="#38bdf8"/>
-            <circle cx="260" cy="116" r="2.5" fill="#38bdf8"/>
-            <line x1="242" y1="68" x2="278" y2="68" stroke="rgba(56, 189, 248, 0.42)" stroke-width="1.2"/>
-            <line x1="242" y1="68" x2="260" y2="83" stroke="rgba(56, 189, 248, 0.42)" stroke-width="1.2"/>
-            <line x1="278" y1="68" x2="260" y2="83" stroke="rgba(56, 189, 248, 0.42)" stroke-width="1.2"/>
-            <line x1="260" y1="83" x2="246" y2="103" stroke="rgba(56, 189, 248, 0.42)" stroke-width="1.2"/>
-            <line x1="260" y1="83" x2="274" y2="103" stroke="rgba(56, 189, 248, 0.42)" stroke-width="1.2"/>
-            <line x1="246" y1="103" x2="274" y2="103" stroke="rgba(56, 189, 248, 0.42)" stroke-width="1.2"/>
-            <line x1="246" y1="103" x2="260" y2="116" stroke="rgba(56, 189, 248, 0.42)" stroke-width="1.2"/>
-            <line x1="274" y1="103" x2="260" y2="116" stroke="rgba(56, 189, 248, 0.42)" stroke-width="1.2"/>
-            <rect x="197" y="77" width="126" height="2" fill="url(#scan-glow)"/>
-            <text x="32" y="36" fill="#38bdf8" font-family="Inter, sans-serif" font-size="10" font-weight="700">&#9679; ARCFACE 512-D</text>
-            <text x="32" y="54" fill="#cbd5e1" font-family="Inter, sans-serif" font-size="9">BUFFALO_L RESNET-50</text>
-            <text x="32" y="116" fill="#cbd5e1" font-family="Inter, sans-serif" font-size="9">RETINAFACE 10G</text>
-            <text x="32" y="132" fill="#94a3b8" font-family="Inter, sans-serif" font-size="8.5">CPU ONNX RUNTIME</text>
-            <text x="488" y="36" text-anchor="end" fill="#10b981" font-family="Inter, sans-serif" font-size="10" font-weight="700">&#9679; ENGINE READY</text>
-            <text x="488" y="54" text-anchor="end" fill="#cbd5e1" font-family="Inter, sans-serif" font-size="9">3-FRAME STABILITY</text>
-            <text x="488" y="116" fill="#38bdf8" text-anchor="end" font-family="Inter, sans-serif" font-size="9">COSINE SIMILARITY</text>
-            <text x="488" y="132" text-anchor="end" fill="#94a3b8" font-family="Inter, sans-serif" font-size="8.5">THRESHOLD: 0.58 | MARGIN: 0.05</text>
+            <ellipse cx="100" cy="108" rx="64" ry="84" fill="url(#face-core)"/>
+            <!-- Outer upright head wireframe -->
+            <path d="M 100 22 C 64 22 44 50 42 86 C 40 120 50 156 70 178 C 82 191 91 197 100 197 C 109 197 118 191 130 178 C 150 156 160 120 158 86 C 156 50 136 22 100 22 Z"
+                  fill="none" stroke="url(#face-wire)" stroke-width="2"/>
+            <!-- Forehead & facial symmetry wireframe mesh -->
+            <path d="M 62 52 L 100 34 L 138 52 M 48 82 L 74 68 L 100 72 L 126 68 L 152 82"
+                  fill="none" stroke="rgba(56, 189, 248, 0.52)" stroke-width="1.2"/>
+            <line x1="100" y1="22" x2="100" y2="197" stroke="rgba(34, 211, 238, 0.35)" stroke-width="1" stroke-dasharray="3 3"/>
+            <!-- Brows & eye sockets -->
+            <path d="M 56 80 Q 73 72 88 80" fill="none" stroke="#67e8f9" stroke-width="1.6"/>
+            <path d="M 112 80 Q 127 72 144 80" fill="none" stroke="#67e8f9" stroke-width="1.6"/>
+            <ellipse cx="73" cy="92" rx="13" ry="6.5" fill="rgba(34, 211, 238, 0.14)" stroke="#22d3ee" stroke-width="1.5"/>
+            <ellipse cx="127" cy="92" rx="13" ry="6.5" fill="rgba(34, 211, 238, 0.14)" stroke="#22d3ee" stroke-width="1.5"/>
+            <circle cx="73" cy="92" r="3.2" fill="#67e8f9"/>
+            <circle cx="127" cy="92" r="3.2" fill="#67e8f9"/>
+            <!-- Cheekbone & nose bridge geometry -->
+            <path d="M 46 106 L 73 92 L 100 124 L 127 92 L 154 106" fill="none" stroke="rgba(56, 189, 248, 0.55)" stroke-width="1.2"/>
+            <path d="M 100 72 L 94 122 L 100 128 L 106 122 L 100 72" fill="rgba(34, 211, 238, 0.10)" stroke="#38bdf8" stroke-width="1.4"/>
+            <path d="M 48 128 L 72 126 L 100 128 L 128 126 L 152 128" fill="none" stroke="rgba(56, 189, 248, 0.45)" stroke-width="1.1"/>
+            <!-- Mouth & jaw contour triangulation -->
+            <path d="M 78 148 Q 100 140 122 148 Q 100 158 78 148 Z" fill="rgba(34, 211, 238, 0.12)" stroke="#22d3ee" stroke-width="1.4"/>
+            <path d="M 54 142 L 78 148 L 80 182 M 146 142 L 122 148 L 120 182 M 78 148 L 100 194 L 122 148"
+                  fill="none" stroke="rgba(56, 189, 248, 0.48)" stroke-width="1.15"/>
+            <!-- Facial landmark nodes -->
+            <circle cx="100" cy="34" r="2.6" fill="#67e8f9"/>
+            <circle cx="62" cy="52" r="2.5" fill="#38bdf8"/>
+            <circle cx="138" cy="52" r="2.5" fill="#38bdf8"/>
+            <circle cx="73" cy="92" r="2.2" fill="#e0f2fe"/>
+            <circle cx="127" cy="92" r="2.2" fill="#e0f2fe"/>
+            <circle cx="100" cy="126" r="3" fill="#22d3ee"/>
+            <circle cx="78" cy="148" r="2.6" fill="#38bdf8"/>
+            <circle cx="122" cy="148" r="2.6" fill="#38bdf8"/>
+            <circle cx="100" cy="172" r="2.4" fill="#67e8f9"/>
+            <circle cx="100" cy="195" r="2.8" fill="#22d3ee"/>
         </svg>"""
-        _hud_svg_b64 = base64.b64encode(_hud_svg.encode("utf-8")).decode("utf-8")
+        _face_wireframe_b64 = base64.b64encode(_face_wireframe_svg.encode("utf-8")).decode("utf-8")
         render_html(f"""
-        <div class="biometric-illustration-box">
-            <img src="data:image/svg+xml;base64,{_hud_svg_b64}" alt="ArcFace 512-D Biometric Face Mesh" style="width:100%; height:146px; object-fit:cover; display:block; border-radius:12px;" />
+        <div class="biometric-scanner-panel">
+            <div class="kprit-scanner-stage" aria-label="AI Facial Recognition Scanner">
+                <div class="kprit-scanner-ring" aria-hidden="true"></div>
+                <div class="kprit-scanner-ring-inner" aria-hidden="true"></div>
+                <span class="kprit-scan-dot" style="width:4px;height:4px;top:18%;left:20%;animation-delay:0.2s;" aria-hidden="true"></span>
+                <span class="kprit-scan-dot" style="width:5px;height:5px;top:24%;right:16%;animation-delay:1.1s;" aria-hidden="true"></span>
+                <span class="kprit-scan-dot" style="width:4px;height:4px;bottom:22%;left:18%;animation-delay:2.0s;" aria-hidden="true"></span>
+                <span class="kprit-scan-dot" style="width:4px;height:4px;bottom:18%;right:22%;animation-delay:0.8s;" aria-hidden="true"></span>
+                <img class="kprit-face-mesh-img" src="data:image/svg+xml;base64,{_face_wireframe_b64}" alt="AI Wireframe Facial Recognition Scanner" />
+                <div class="kprit-scan-beam" aria-hidden="true"></div>
+            </div>
+            <div class="kprit-tech-panel">
+                <div class="kprit-tech-header">
+                    <span class="kprit-tech-title">● Biometric Pipeline</span>
+                    <span class="kprit-tech-status">● ENGINE READY</span>
+                </div>
+                <ul class="kprit-tech-list">
+                    <li class="kprit-tech-item"><span class="kprit-tech-key">Model Pack</span><span class="kprit-tech-val">InsightFace buffalo_l</span></li>
+                    <li class="kprit-tech-item"><span class="kprit-tech-key">Embeddings</span><span class="kprit-tech-val">ArcFace 512-D</span></li>
+                    <li class="kprit-tech-item"><span class="kprit-tech-key">Face Detector</span><span class="kprit-tech-val">SCRFD-10GF</span></li>
+                    <li class="kprit-tech-item"><span class="kprit-tech-key">Inference</span><span class="kprit-tech-val">ONNX Runtime CPU</span></li>
+                    <li class="kprit-tech-item"><span class="kprit-tech-key">Matching</span><span class="kprit-tech-val">Cosine (0.58 / 0.05)</span></li>
+                    <li class="kprit-tech-item"><span class="kprit-tech-key">Stabilization</span><span class="kprit-tech-val">3-Frame Verification</span></li>
+                </ul>
+            </div>
         </div>
         """)
 
@@ -1394,7 +1647,7 @@ def render_login_screen():
                     <span style="color: #38bdf8;">🎯</span> Face Verification
                 </div>
                 <div class="feature-desc">
-                    512-D ArcFace template matching with RetinaFace detection and margin disambiguation.
+                    512-D ArcFace template matching with SCRFD-10GF detection and margin disambiguation.
                 </div>
             </div>
             <div class="feature-card">
