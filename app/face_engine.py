@@ -54,6 +54,7 @@ class FaceEngine:
                 print("[FaceEngine] Loading InsightFace model:", self.model_name)
                 app = FaceAnalysis(
                     name=self.model_name,
+                    allowed_modules=["detection", "recognition"],
                     providers=list(EXPECTED_PROVIDERS)
                 )
                 app.prepare(
