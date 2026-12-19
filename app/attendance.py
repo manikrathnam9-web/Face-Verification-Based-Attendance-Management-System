@@ -5,10 +5,11 @@ from datetime import datetime
 
 from database.academic_schema import ensure_academic_schema
 from app.demo_mode import demo_write_guard
+from app.runtime_config import get_database_path, get_storage_root
 
-# Database path configuration
-DATABASE_DIR = "database"
-DATABASE_PATH = os.path.join(DATABASE_DIR, "attendance.db")
+# Database path configuration (supports STORAGE_ROOT & ATTENDANCE_DB_PATH)
+DATABASE_DIR = os.path.join(get_storage_root(), "database")
+DATABASE_PATH = get_database_path()
 
 
 def get_connection():

@@ -61,7 +61,8 @@ def load_dotenv_if_exists(dotenv_path: str = None) -> None:
 
 # Automatically load local .env if present
 load_dotenv_if_exists()
-DATABASE_PATH = os.getenv("ATTENDANCE_DB_PATH") or os.path.join(PROJECT_ROOT, "database", "attendance.db")
+from app.runtime_config import get_database_path
+DATABASE_PATH = get_database_path()
 
 
 class AuthenticationConfigurationError(RuntimeError):
@@ -428,6 +429,15 @@ def init_auth_db():
             fac_pw = str(os.getenv("FACULTY_PASSWORD") or "").strip()
             if fac_u and fac_pw:
                 _sync_env_bootstrap_account(cur, fac_u, fac_pw, "faculty", "KPRIT Faculty Member", created_at)
+
+            stu_u = os.getenv("STUDENT_USERNAME", "").strip().lower()
+            stu_pw = str(os.getenv("STUDENT_PASSWORD") or "").strip()
+            stu_id = str(os.getenv("STUDENT_LINKED_ID") or "").strip() or None
+            if stu_u and stu_pw:
+                _sync_env_bootstrap_account(
+                    cur, stu_u, stu_pw, "student", "KPRIT Student", created_at,
+                    linked_student_id=stu_id,
+                )
 
         conn.commit()
     finally:

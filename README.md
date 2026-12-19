@@ -158,7 +158,8 @@ InsightFace `buffalo_l` models initialize automatically on first inference into 
 | **One-Click Windows HTTPS Launcher** | `.\start_project.bat` | Checks DB & webcam, prints `https://localhost:8501`, runs native HTTPS |
 | **Native Windows HTTPS (Recommended for Built-in/USB Webcam Demo)** | `.\.venv\Scripts\python.exe main.py --dashboard --https` | Opens `https://localhost:8501` with direct host `CAP_DSHOW` webcam access |
 | **Docker Compose + Nginx TLS (IP/RTSP & Network Deployment)** | `docker compose up -d --build` | Serves HTTPS on `https://localhost` (`443`) & redirects HTTP `80 -> 443` |
-| **Public Cloud Demo Sandbox (`PUBLIC_DEMO_MODE=true`)** | See [render.yaml](render.yaml) & [.env.demo.example](.env.demo.example) | Read-only synthetic dataset (`demo_attendance.db`); enrollment/writes disabled |
+| **Full Cloud Production (`APP_ENV=production`)** | See [render.prod.yaml](render.prod.yaml) & [.env.prod.example](.env.prod.example) | Real enrollment, remote browser `st.camera_input`, & persistent `/var/data` disk (`plan: starter`) |
+| **Public Cloud Demo Sandbox (`PUBLIC_DEMO_MODE=true`)** | See [render.yaml](render.yaml) & [.env.demo.example](.env.demo.example) | Free-tier read-only synthetic dataset (`demo_attendance.db`); writes disabled |
 | **Standalone HTTPS Server** | `.\.venv\Scripts\python.exe run_https.py` | Generates local TLS certs in `certs/` if missing |
 | **Interactive CLI Menu** | `.\.venv\Scripts\python.exe main.py` | Enroll, 1:1 verify, live kiosk, export |
 
@@ -187,7 +188,7 @@ Run the complete automated regression suite:
 ```powershell
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
-- **Automated Regression Result**: **82 / 82 tests passing** (`47.433s`, `0` failures, `0` errors, `0` skipped — using isolated temporary databases and synthetic embeddings/frames).
+- **Automated Regression Result**: **86 / 86 tests passing** (`0` failures, `0` errors, `0` skipped — isolated temp SQLite DBs & synthetic embeddings/frames, including `test_production_readiness.py`).
 - **Live TLS Handshake**: `.\.venv\Scripts\python.exe tests/test_https_live_handshake.py` -> `ok` (`https://localhost:8503/_stcore/health`).
 - **Docker In-Container Universal Camera Suite**: `docker exec kprit_smart_attendance python -m unittest tests.test_universal_camera_support -v` -> **4 / 4 passing**.
 

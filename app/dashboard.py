@@ -89,10 +89,10 @@ from app.auth import (
     VALID_ROLES,
 )
 
-DATABASE_PATH = os.getenv("ATTENDANCE_DB_PATH") or os.path.join(PROJECT_ROOT, "database", "attendance.db")
-if os.getenv("ATTENDANCE_DB_PATH"):
-    attendance_mod.DATABASE_PATH = DATABASE_PATH
-EXPORTS_DIR = os.path.join(PROJECT_ROOT, "data", "exports")
+from app.runtime_config import get_data_dir, get_database_path
+DATABASE_PATH = get_database_path()
+attendance_mod.DATABASE_PATH = DATABASE_PATH
+EXPORTS_DIR = get_data_dir("exports")
 REPORTS_DIR = os.path.join(PROJECT_ROOT, "reports")
 LOGO_PATH = os.path.join(PROJECT_ROOT, "assets", "kprit_logo.png")
 

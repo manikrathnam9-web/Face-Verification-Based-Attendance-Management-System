@@ -5,9 +5,10 @@ import cv2
 
 from app.face_engine import face_engine, DEFAULT_VERIFICATION_THRESHOLD
 from app.attendance import record_attendance
+from app.runtime_config import get_data_dir, get_database_path
 
-DATABASE_PATH = "database/attendance.db"
-EMBEDDINGS_DIR = "data/embeddings"
+DATABASE_PATH = get_database_path()
+EMBEDDINGS_DIR = get_data_dir("embeddings")
 
 
 def get_student_record(student_id: str):

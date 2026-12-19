@@ -1,0 +1,46 @@
+# Full Production Render Blueprint (Persistent Disk + Real Enrollment + Browser & RTSP Attendance)
+# Note: Render Persistent Disks require the paid 'starter' plan ($7/mo+ on Render).
+# For zero-cost read-only demo hosting without persistent disk, use render.yaml (plan: free).
+services:
+  - type: web
+    name: kprit-smart-attendance-prod
+    runtime: docker
+    plan: starter
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /_stcore/health
+    autoDeploy: true
+    disk:
+      name: kprit-attendance-data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: APP_ENV
+        value: "production"
+      - key: PUBLIC_DEMO_MODE
+        value: "false"
+      - key: STORAGE_ROOT
+        value: "/var/data"
+      - key: INSIGHTFACE_HOME
+        value: "/var/data/insightface"
+      - key: SHOW_EVAL_CREDENTIALS
+        value: "false"
+      - key: SESSION_TIMEOUT_MINUTES
+        value: "30"
+      - key: ADMIN_USERNAME
+        value: "admin"
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: KIOSK_USERNAME
+        value: "kiosk"
+      - key: KIOSK_PASSWORD
+        sync: false
+      - key: FACULTY_USERNAME
+        value: "faculty"
+      - key: FACULTY_PASSWORD
+        sync: false
+      - key: STUDENT_USERNAME
+        sync: false
+      - key: STUDENT_PASSWORD
+        sync: false
+      - key: STUDENT_LINKED_ID
+        sync: false

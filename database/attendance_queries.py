@@ -5,10 +5,11 @@ from datetime import datetime
 import pandas as pd
 
 from database.punctuality import classify_punctuality
+from app.runtime_config import get_data_dir, get_database_path
 
 PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-DATABASE_PATH = os.getenv("ATTENDANCE_DB_PATH") or os.path.join(PROJECT_ROOT, "database", "attendance.db")
-EXPORTS_DIR = os.path.join(PROJECT_ROOT, "data", "exports")
+DATABASE_PATH = get_database_path()
+EXPORTS_DIR = get_data_dir("exports")
 
 
 def get_connection():

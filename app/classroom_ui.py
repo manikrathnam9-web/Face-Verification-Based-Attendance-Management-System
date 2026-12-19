@@ -415,6 +415,58 @@ def render_live_classroom_session_tab(
                 else:
                     st.error(close_res["message"])
 
+        with st.expander("🌐 Remote Browser Camera Attendance (Cloud / WebRTC Snapshot)", expanded=False):
+            st.caption(
+                "Use your browser webcam directly over HTTPS (works on both local & cloud-hosted deployments where server-side USB OpenCV cannot access a remote user's camera)."
+            )
+            browser_snap = st.camera_input(
+                "Capture Classroom / Student Frame:",
+                key=f"browser_ses_cam_{ses_info['session_id']}",
+            )
+            if browser_snap is not None:
+                import cv2 as _cv2
+                import numpy as _np
+                from PIL import Image as _Image
+                from app.attendance_runner import LiveAttendanceTracker as _LiveTracker
+
+                _img_bgr = _cv2.cvtColor(_np.array(_Image.open(browser_snap)), _cv2.COLOR_RGB2BGR)
+                _b_tracker = _LiveTracker(
+                    consecutive_required=1,
+                    session_id=ses_info["session_id"],
+                    classroom_id=ses_info["classroom_id"],
+                    subject_id=ses_info["subject_id"],
+                    faculty_id=ses_info["faculty_id"],
+                    camera_id="BROWSER_WEBCAM",
+                    branch=ses_info["branch"],
+                    current_year=ses_info["current_year"],
+                    semester=ses_info["semester"],
+                    section=ses_info["section"],
+                    session_start_time=ses_info["start_time"],
+                )
+                _ann_bgr, _b_evals, _b_rec = _b_tracker.process_frame(
+                    frame=_img_bgr,
+                    threshold=threshold,
+                    min_margin=min_margin,
+                    auto_record=True,
+                    quality_filter=True,
+                )
+                st.image(_cv2.cvtColor(_ann_bgr, _cv2.COLOR_BGR2RGB), caption=f"Analyzed {len(_b_evals)} face(s)", width=460)
+                if _b_rec:
+                    st.success(f"✅ Recorded session attendance for {len(_b_rec)} student(s): {', '.join(r['name'] for r in _b_rec)}")
+                elif _b_evals:
+                    for _fe in _b_evals:
+                        _rc = _fe.get("result_code", _fe.get("status", ""))
+                        if _rc == "DUPLICATE":
+                            st.info(f"ℹ️ {_fe['name']} ({_fe.get('roll_number', '')}) is already marked in this session.")
+                        elif _rc in ("PENDING_REVIEW", "UNCERTAIN"):
+                            st.warning(f"⚠️ Uncertain match routed to Faculty Review Queue (score {_fe['score']:.4f}).")
+                        elif _rc == "ERROR":
+                            st.error(f"❌ {_fe.get('quality_message', 'Face quality or eligibility check failed.')}")
+                        else:
+                            st.warning(f"❓ Unrecognized face (score {_fe['score']:.4f} < {threshold}).")
+                else:
+                    st.warning("No face detected in the captured browser frame. Ensure adequate lighting and face alignment.")
+
     def _render_live_hud_and_feed():
         """Render live banner, KPI counters, single/multi-camera feeds, and student cards from active workers."""
         cur_workers = worker_registry.list_workers(classroom_key=room_key, active_only=False)

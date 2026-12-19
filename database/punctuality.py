@@ -1,9 +1,10 @@
 import os
 import sqlite3
 from datetime import datetime, time as dt_time
+from app.runtime_config import get_database_path
 
 PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-DATABASE_PATH = os.path.join(PROJECT_ROOT, "database", "attendance.db")
+DATABASE_PATH = get_database_path()
 
 DEFAULT_ON_TIME_START = "09:00:00"
 DEFAULT_ON_TIME_END = "09:30:00"

@@ -13,10 +13,11 @@ if PROJECT_ROOT not in sys.path:
 from app.face_engine import face_engine, DEFAULT_VERIFICATION_THRESHOLD, DEFAULT_MIN_MARGIN
 from app.attendance import record_attendance, has_attended_today, has_attended_session
 from app.enrollment import load_student_angle_embeddings
+from app.runtime_config import get_data_dir, get_database_path
 from database.punctuality import classify_punctuality
 
-DATABASE_PATH = os.path.join(PROJECT_ROOT, "database", "attendance.db")
-EMBEDDINGS_DIR = os.path.join(PROJECT_ROOT, "data", "embeddings")
+DATABASE_PATH = get_database_path()
+EMBEDDINGS_DIR = get_data_dir("embeddings")
 
 
 def load_enrolled_students(

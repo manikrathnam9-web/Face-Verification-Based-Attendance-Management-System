@@ -13,12 +13,13 @@ from app.face_engine import (
     DEFAULT_MIN_MARGIN,
 )
 from app.demo_mode import demo_write_guard
+from app.runtime_config import get_data_dir, get_database_path, get_storage_root
 
-PROFILE_DIR = "data/enrollment"
-EMBEDDING_DIR = "data/embeddings"
-PHOTO_DIR = "data/photos"
-DATABASE_DIR = "database"
-DATABASE_PATH = os.path.join(DATABASE_DIR, "attendance.db")
+PROFILE_DIR = get_data_dir("enrollment")
+EMBEDDING_DIR = get_data_dir("embeddings")
+PHOTO_DIR = get_data_dir("photos")
+DATABASE_DIR = os.path.join(get_storage_root(), "database")
+DATABASE_PATH = get_database_path()
 
 # Duplicate-face detection aligns with the system verification threshold and margin
 DUPLICATE_FACE_THRESHOLD = DEFAULT_VERIFICATION_THRESHOLD  # 0.58
