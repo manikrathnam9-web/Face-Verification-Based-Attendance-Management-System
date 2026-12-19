@@ -958,6 +958,13 @@ if not st.session_state.get("authenticated", False):
     render_login_screen()
     st.stop()
 
+# Reject authenticated sessions with missing or unsupported RBAC roles.
+session_role = st.session_state.get("role")
+user_role = str(session_role or "").strip().lower()
+if user_role not in VALID_ROLES:
+    logout(reason="Invalid or missing session role. Please sign in again.")
+    st.stop()
+
 # Validate Session Inactivity Timeout Guard
 if not check_session_timeout():
     st.stop()
@@ -1031,7 +1038,7 @@ def load_today_attendance_df():
         conn.close()
 
 
-user_role = str(st.session_state.get("role", "admin")).strip().lower()
+
 user_full_name = str(st.session_state.get("full_name", "User"))
 username = str(st.session_state.get("username", "user"))
 linked_student_id = st.session_state.get("linked_student_id")
@@ -1540,9 +1547,11 @@ def render_live_stream_terminal():
                     <ul style="margin: 0; padding-left: 18px; font-size: 0.82rem; color: #1e3a8a;">
                 """
                 for fe in face_evals:
+                    safe_name = html.escape(str(fe.get("name", "")))
+                    safe_sid = html.escape(str(fe.get("student_id", "")))
                     if fe["verified"]:
                         badge = "ALREADY RECORDED" if fe["already_marked"] else ("VERIFIED" if fe["status"] == "VERIFIED" else "STABILIZING")
-                        multi_html += f"<li><b>{fe['name']}</b> ({fe['student_id']}) — Score: <code>{fe['score']:.2f}</code> [{badge}]</li>"
+                        multi_html += f"<li><b>{safe_name}</b> ({safe_sid}) — Score: <code>{fe['score']:.2f}</code> [{badge}]</li>"
                     elif fe["is_ambiguous"]:
                         multi_html += f"<li><b>Ambiguous Match</b> — Margin: <code>{fe['score_margin']:.2f} < {active_margin}</code> [UNCERTAIN]</li>"
                     else:
@@ -1572,18 +1581,22 @@ def render_live_stream_terminal():
                         card_text = "#155e75"
 
                     punc_color = "#059669" if fe["punctuality"] == "ON TIME" else ("#d97706" if fe["punctuality"] == "LATE" else "#dc2626")
+                    safe_name = html.escape(str(fe.get("name", "")))
+                    safe_sid = html.escape(str(fe.get("student_id", "")))
+                    safe_dept = html.escape(str(fe.get("department", "")))
+                    safe_punc = html.escape(str(fe.get("punctuality", "")))
 
                     info_card_placeholder.markdown(f"""
                     <div style="background: {card_bg}; border: 1.5px solid {card_border}; border-radius: 12px; padding: 1.25rem;">
                         <span class="status-pill {pill_class}">{badge_text}</span>
-                        <h3 style="color: {card_text}; margin: 8px 0 2px 0; font-size: 1.25rem; font-weight: 700;">{fe['name']}</h3>
+                        <h3 style="color: {card_text}; margin: 8px 0 2px 0; font-size: 1.25rem; font-weight: 700;">{safe_name}</h3>
                         <div style="font-size: 0.85rem; color: #475569; margin-bottom: 8px;">
-                            <b>ID:</b> <code>{fe['student_id']}</code> &nbsp;|&nbsp; <b>Dept:</b> {fe['department']}
+                            <b>ID:</b> <code>{safe_sid}</code> &nbsp;|&nbsp; <b>Dept:</b> {safe_dept}
                         </div>
                         <div style="border-top: 1px solid rgba(0,0,0,0.06); padding-top: 8px; font-size: 0.82rem; color: #334155; line-height: 1.6;">
                             • Cosine Similarity: <b>{fe['score']:.4f}</b> (Threshold: {active_threshold})<br>
                             • Decision Margin: <b>+{fe['score_margin']:.4f}</b> (Margin: {active_margin})<br>
-                            • Punctuality: <b style="color: {punc_color};">{fe['punctuality']}</b><br>
+                            • Punctuality: <b style="color: {punc_color};">{safe_punc}</b><br>
                             • Frame Stability: <b>{fe['consecutive_count']}/{fe['consecutive_required']} frames</b>
                         </div>
                     </div>

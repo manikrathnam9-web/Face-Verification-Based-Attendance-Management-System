@@ -173,6 +173,29 @@ class TestAuthRBACAndSecurity(unittest.TestCase):
         self.assertFalse(res_bad["success"])
         self.assertGreaterEqual(len(auth.list_users(actor_role="admin")), 2)
 
+    def test_07_invalid_database_role_blocks_login(self):
+        """Reject authentication when a stored account role is unsupported."""
+        created = auth.create_user_account(
+            "invalid_role",
+            "StrongPass1!",
+            role="faculty",
+            full_name="Invalid Role User",
+            actor_role="admin",
+        )
+        self.assertTrue(created["success"], created.get("message"))
+
+        conn = sqlite3.connect(self.tmp_db)
+        try:
+            conn.execute(
+                "UPDATE users SET role = ? WHERE username = ?",
+                ("superadmin", "invalid_role"),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+        self.assertIsNone(auth.verify_user("invalid_role", "StrongPass1!"))
+
 
 if __name__ == "__main__":
     suite = unittest.TestLoader().loadTestsFromTestCase(TestAuthRBACAndSecurity)

@@ -320,6 +320,112 @@ class TestEnrollmentHardening(unittest.TestCase):
         hist_backup = os.path.join(PROJECT_ROOT, "database", "attendance_pre_phase6_backup.db")
         self.assertTrue(os.path.exists(hist_backup))
 
+    def test_10_delete_student_artifact_failures_and_retry(self):
+        """Verify delete_student failure-injection for each artifact, DB failure, missing attendance table, and retry."""
+        tmp_photos = os.path.join(self.tmp_dir, "photos")
+        os.makedirs(tmp_photos, exist_ok=True)
+        orig_remove = os.remove
+
+        with patch.object(enrollment, "_resolve_photo_dir", return_value=tmp_photos):
+            # 1. Partial cleanup & individual artifact deletion failures (.npy, .jpg, .json)
+            for idx, fail_ext in enumerate((".npy", ".jpg", ".json"), start=1):
+                sid = f"DELF{idx:02d}"
+                res = enrollment.enroll_student(sid, f"Delete Fail {idx}", "CSE-DS", "4", self.img_person_b, "yes")
+                self.assertTrue(res["success"], res.get("message"))
+                photo_path = os.path.join(tmp_photos, f"{sid}.jpg")
+                with open(photo_path, "wb") as pf:
+                    pf.write(b"fake-jpg")
+
+                def _fail_on_ext(path, target_ext=fail_ext):
+                    if str(path).endswith(target_ext):
+                        raise PermissionError(f"Locked {target_ext}")
+                    return orig_remove(path)
+
+                with patch("app.enrollment.os.remove", side_effect=_fail_on_ext):
+                    fail_res = enrollment.delete_student(sid)
+                self.assertFalse(fail_res["success"])
+                self.assertTrue(any(fail_ext in item for item in fail_res.get("failed_files", [])))
+
+                # Student must remain in DB as inactive (never deleted or left active)
+                conn = sqlite3.connect(self.tmp_db)
+                row = conn.execute("SELECT consent_status FROM students WHERE student_id = ?", (sid,)).fetchone()
+                conn.close()
+                self.assertEqual(row, ("inactive",))
+
+                # Retry succeeds once file lock clears (even when attendance table does not exist)
+                retry_res = enrollment.delete_student(sid)
+                self.assertTrue(retry_res["success"], retry_res.get("message"))
+                conn = sqlite3.connect(self.tmp_db)
+                self.assertIsNone(conn.execute("SELECT student_id FROM students WHERE student_id = ?", (sid,)).fetchone())
+                conn.close()
+
+            # 2. Database deletion failure after artifact cleanup keeps student inactive
+            res_db = enrollment.enroll_student("DELDB01", "DB Fail", "CSE-DS", "4", self.img_person_b, "yes")
+            self.assertTrue(res_db["success"], res_db.get("message"))
+            orig_connect = enrollment._get_enrollment_db_connection
+            call_count = {"n": 0}
+
+            def _fail_second_tx():
+                call_count["n"] += 1
+                real_conn = orig_connect()
+                if call_count["n"] == 2:
+                    class _FailDeleteConn:
+                        def execute(self, *a, **kw):
+                            return real_conn.execute(*a, **kw)
+                        def cursor(self):
+                            return real_conn.cursor()
+                        def commit(self):
+                            raise sqlite3.OperationalError("Simulated DB delete commit failure")
+                        def rollback(self):
+                            return real_conn.rollback()
+                        def close(self):
+                            return real_conn.close()
+                    return _FailDeleteConn()
+                return real_conn
+
+            with patch.object(enrollment, "_get_enrollment_db_connection", side_effect=_fail_second_tx):
+                db_fail_res = enrollment.delete_student("DELDB01")
+            self.assertFalse(db_fail_res["success"])
+            conn = sqlite3.connect(self.tmp_db)
+            row = conn.execute("SELECT consent_status FROM students WHERE student_id = 'DELDB01'").fetchone()
+            conn.close()
+            self.assertEqual(row, ("inactive",))
+
+            # Retry succeeds cleanly
+            self.assertTrue(enrollment.delete_student("DELDB01")["success"])
+
+    def test_11_delete_student_biometrics_failure_injection_and_retry(self):
+        """Verify delete_student_biometrics keeps student inactive on file failure and succeeds on retry."""
+        tmp_photos = os.path.join(self.tmp_dir, "photos")
+        os.makedirs(tmp_photos, exist_ok=True)
+        orig_remove = os.remove
+
+        with patch.object(enrollment, "_resolve_photo_dir", return_value=tmp_photos):
+            res = enrollment.enroll_student("BIOF01", "Bio Fail", "CSE-DS", "4", self.img_person_b, "yes")
+            self.assertTrue(res["success"], res.get("message"))
+            with open(os.path.join(tmp_photos, "BIOF01.jpg"), "wb") as pf:
+                pf.write(b"fake-jpg")
+
+            def _fail_npy(path):
+                if str(path).endswith(".npy"):
+                    raise PermissionError("Locked embedding")
+                return orig_remove(path)
+
+            with patch("app.enrollment.os.remove", side_effect=_fail_npy):
+                fail_res = enrollment.delete_student_biometrics("BIOF01", actor_username="admin")
+            self.assertFalse(fail_res["success"])
+            self.assertTrue(any("BIOF01.npy" in f for f in fail_res.get("failed_files", [])))
+
+            conn = sqlite3.connect(self.tmp_db)
+            row = conn.execute("SELECT consent_status FROM students WHERE student_id = 'BIOF01'").fetchone()
+            conn.close()
+            self.assertEqual(row, ("inactive",))
+
+            retry_res = enrollment.delete_student_biometrics("BIOF01", actor_username="admin")
+            self.assertTrue(retry_res["success"], retry_res.get("message"))
+            self.assertEqual(retry_res.get("failed_files"), [])
+            self.assertFalse(os.path.exists(os.path.join(self.tmp_embeddings, "BIOF01.npy")))
+
 
 if __name__ == "__main__":
     suite = unittest.TestLoader().loadTestsFromTestCase(TestEnrollmentHardening)

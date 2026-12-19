@@ -483,11 +483,22 @@ def verify_user(username: str, password: str) -> dict:
 
     # Secure constant-time comparison
     if secrets.compare_digest(stored_hash, computed_hash):
+        role_norm = str(role or "").strip().lower()
+
+        if role_norm not in VALID_ROLES:
+            log_auth_event(
+                u_name,
+                "LOGIN_BLOCKED",
+                role=role,
+                details="Unsupported account role",
+            )
+            return None
+
         clear_login_attempts(uname)
-        log_auth_event(u_name, "LOGIN_SUCCESS", role=role, details="Authenticated via PBKDF2")
+        log_auth_event(u_name, "LOGIN_SUCCESS", role=role_norm, details="Authenticated via PBKDF2")
         return {
             "username": u_name,
-            "role": role,
+            "role": role_norm,
             "full_name": full_name,
             "linked_student_id": linked_student_id,
         }

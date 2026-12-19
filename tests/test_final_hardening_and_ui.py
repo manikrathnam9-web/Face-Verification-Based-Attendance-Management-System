@@ -198,5 +198,31 @@ class TestFinalHardeningAndUI(unittest.TestCase):
         chk.close()
 
 
+    def test_06_authenticated_sessions_with_invalid_roles_are_logged_out(self):
+        """Missing and unsupported roles must not enter the authenticated dashboard."""
+        for role in (None, "superadmin"):
+            with self.subTest(role=role):
+                at = AppTest.from_file(DASHBOARD_FILE, default_timeout=45)
+                at.session_state["authenticated"] = True
+                if role is not None:
+                    at.session_state["role"] = role
+                at.session_state["username"] = "invalid_session_user"
+                at.session_state["full_name"] = "Invalid Session"
+                at.run()
+                self.assertFalse(at.exception, f"Dashboard raised for role {role!r}: {at.exception}")
+                self.assertFalse(at.session_state["authenticated"], f"Session with role {role!r} remained authenticated")
+                self.assertIsNone(at.session_state["role"])
+                self.assertEqual(at.session_state["logout_reason"], "Invalid or missing session role. Please sign in again.")
+
+    def test_07_dashboard_escapes_dynamic_face_eval_html(self):
+        """Verify dashboard live face evaluation cards escape dynamic student fields."""
+        with open(DASHBOARD_FILE, "r", encoding="utf-8") as f:
+            src = f.read()
+        self.assertIn('html.escape(str(fe.get("name", "")))', src)
+        self.assertIn('html.escape(str(fe.get("student_id", "")))', src)
+        self.assertIn('html.escape(str(fe.get("department", "")))', src)
+        self.assertIn('html.escape(str(fe.get("punctuality", "")))', src)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

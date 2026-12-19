@@ -179,7 +179,12 @@ InsightFace `buffalo_l` models initialize automatically on first inference into 
 ### Zero-Cost Deployment Architecture & Ephemeral Storage Notice
 - **Render Free = Synthetic, Read-Only Public Portfolio Demo:** The existing Render Free service ([render.yaml](render.yaml)) is intended strictly as a public portfolio showcase using synthetic demonstration data (`PUBLIC_DEMO_MODE=true`). It runs with `allowed_modules=["detection", "recognition"]` in [app/face_engine.py](app/face_engine.py) so InsightFace loads only `det_10g.onnx` (SCRFD detection) and `w600k_r50.onnx` (ArcFace recognition) — reducing loaded model weights from 325.46 MB to 182.45 MB for low-RAM CPU environments.
 - **Real Attendance Operations = Local Windows HTTPS:** All real student enrollment, biometric storage, live webcam/USB/IP/RTSP attendance, and persistent database operations run locally on Windows HTTPS (`.\start_project.bat` or `.\.venv\Scripts\python.exe main.py --dashboard --https`) where SQLite, `.npy` embeddings, photos, and backups persist reliably at zero cost.
-- **Ephemeral Storage Warning:** Render Free uses an **ephemeral filesystem** that resets on every restart, redeploy, or idle spin-down. It **must never** hold real student records, attendance history, or biometric data. (No paid Render plans or persistent disks are required for this zero-cost setup.)
+- **Ephemeral Storage Warning:** Render Free uses an **ephemeral filesystem** that resets on every restart, redeploy, or idle spin-down. It **must never** hold real student records, attendance history, or biometric data, and provides no guarantee of persistent attendance records. (No paid Render plans or persistent disks are required for this zero-cost setup.)
+- **Render Post-Deployment Verification Checklist:**
+  1. Confirm `GET https://kprit-smart-attendance-demo.onrender.com/_stcore/health` returns `ok`.
+  2. Verify demo login works with configured `DEMO_ADMIN_*`, `DEMO_FACULTY_*`, and `DEMO_STUDENT_*` secrets and rejects local `admin`/`kiosk` credentials.
+  3. Confirm synthetic demo records (`DEMO_01`–`DEMO_03`) load and write operations are blocked by `demo_write_guard`.
+  4. Verify browser-side `st.camera_input` snapshot + InsightFace verification works on the deployed Free instance.
 - **Credential Rotation:** Update `ADMIN_PASSWORD` / `KIOSK_PASSWORD` in `.env` (or `DEMO_*_PASSWORD` in Render) and restart; `init_auth_db()` re-hashes only when the password changes. Rotate RBAC faculty/student passwords anytime under **Student Management -> User & RBAC Management**.
 - **Browser Local HTTPS Warning:** Click **Advanced -> Proceed to localhost (unsafe)** when opening self-signed `https://localhost:8501`.
 - **Windows Camera Privacy:** Ensure **Settings -> Privacy & security -> Camera -> Let desktop apps access your camera** is enabled and close other video apps (Teams/Zoom/Camera) before starting streams.
@@ -193,7 +198,7 @@ Run the complete automated regression suite:
 ```powershell
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
-- **Automated Regression Result**: **86 / 86 tests passing** (`0` failures, `0` errors, `0` skipped — isolated temp SQLite DBs & synthetic embeddings/frames, including `test_production_readiness.py`).
+- **Automated Regression Result**: **91 / 91 tests passing** (`0` failures, `0` errors, `0` skipped — isolated temp SQLite DBs & synthetic embeddings/frames, including `test_production_readiness.py`, enrollment failure-injection, and RBAC hardening tests).
 - **Live TLS Handshake**: `.\.venv\Scripts\python.exe tests/test_https_live_handshake.py` -> `ok` (`https://localhost:8503/_stcore/health`).
 - **Docker In-Container Universal Camera Suite**: `docker exec kprit_smart_attendance python -m unittest tests.test_universal_camera_support -v` -> **4 / 4 passing**.
 

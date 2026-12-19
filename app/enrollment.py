@@ -1022,12 +1022,14 @@ def set_student_active_status(student_id: str, active: bool) -> dict:
 
 def delete_student(student_id: str) -> dict:
     """
-    Safely delete a student ONLY when zero attendance records reference them.
-    If attendance history exists, refuses deletion and recommends deactivation to preserve audit logs.
+    Delete a student only when no attendance history exists.
+    Deactivate first, remove artifacts, then delete the database record.
+    Failed cleanup leaves the student inactive for safe retry.
     """
     demo_blocked = demo_write_guard("student deletion")
     if demo_blocked is not None:
         return demo_blocked
+
     sid = str(student_id or "").strip()
     if not sid or not STUDENT_ID_PATTERN.match(sid):
         return {"success": False, "message": "Invalid Student ID."}
@@ -1060,49 +1062,110 @@ def delete_student(student_id: str) -> dict:
                     ),
                 }
 
-        cur.execute("DELETE FROM students WHERE student_id = ?", (sid,))
+        now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        cur.execute(
+            "UPDATE students SET consent_status = 'inactive' WHERE student_id = ?",
+            (sid,),
+        )
+        cur.execute(
+            """
+            UPDATE student_academic_profiles
+            SET consent_status = 'inactive',
+                account_status = 'inactive',
+                photo_path = NULL,
+                updated_at = ?
+            WHERE student_id = ?
+            """,
+            (now, sid),
+        )
         conn.commit()
-    except sqlite3.IntegrityError as exc:
-        if conn is not None:
-            try:
-                conn.rollback()
-            except sqlite3.Error:
-                pass
-        return {"success": False, "message": f"Cannot delete '{sid}' due to database integrity constraint: {exc}"}
+
     except sqlite3.Error as exc:
         if conn is not None:
             try:
                 conn.rollback()
             except sqlite3.Error:
                 pass
-        return {"success": False, "message": f"Database error deleting student: {exc}"}
+        return {"success": False, "message": f"Database error preparing student deletion: {exc}"}
     finally:
         if conn is not None:
             conn.close()
 
-    for artifact in (
+    artifacts = (
         os.path.join(PROFILE_DIR, f"{sid}.json"),
         os.path.join(EMBEDDING_DIR, f"{sid}.npy"),
         os.path.join(EMBEDDING_DIR, f"{sid}_angles.npy"),
         os.path.join(_resolve_photo_dir(), f"{sid}.jpg"),
-    ):
-        if os.path.exists(artifact):
+    )
+
+    failed_files = []
+    for artifact in artifacts:
+        if os.path.lexists(artifact):
             try:
                 os.remove(artifact)
-            except OSError:
+            except OSError as exc:
+                failed_files.append(f"{os.path.basename(artifact)}: {exc}")
+
+    if failed_files:
+        return {
+            "success": False,
+            "student_id": sid,
+            "failed_files": failed_files,
+            "message": (
+                f"Student '{sid}' was deactivated, but some files could not be removed. "
+                "The database record was retained safely. Retry cleanup after resolving file permissions."
+            ),
+        }
+
+    conn = None
+    try:
+        conn = _get_enrollment_db_connection()
+        conn.execute("BEGIN IMMEDIATE")
+        cur = conn.cursor()
+
+        cur.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='attendance'"
+        )
+        if cur.fetchone() is not None:
+            cur.execute("SELECT COUNT(*) FROM attendance WHERE student_id = ?", (sid,))
+            if cur.fetchone()[0] > 0:
+                conn.rollback()
+                return {
+                    "success": False,
+                    "message": (
+                        f"Student '{sid}' was deactivated and files were removed, "
+                        "but attendance history now exists. Database record retained."
+                    ),
+                }
+
+        cur.execute("DELETE FROM students WHERE student_id = ?", (sid,))
+        conn.commit()
+
+    except sqlite3.Error as exc:
+        if conn is not None:
+            try:
+                conn.rollback()
+            except sqlite3.Error:
                 pass
+        return {
+            "success": False,
+            "message": f"Student artifacts were removed, but database deletion failed: {exc}",
+        }
+    finally:
+        if conn is not None:
+            conn.close()
 
     return {"success": True, "message": f"Student '{sid}' and biometric artifacts deleted."}
 
-
 def delete_student_biometrics(student_id: str, actor_username: str = None) -> dict:
     """
-    Retention / consent withdrawal workflow: removes face embedding (.npy) and photograph (.jpg)
-    while retaining anonymized/historical student attendance records safely.
+    Withdraw biometric consent and remove biometric files.
+    A cleanup failure leaves the student inactive and reports remaining files.
     """
     demo_blocked = demo_write_guard("biometric template deletion")
     if demo_blocked is not None:
         return demo_blocked
+
     sid = str(student_id or "").strip()
     if not sid or not STUDENT_ID_PATTERN.match(sid):
         return {"success": False, "message": "Invalid Student ID."}
@@ -1113,17 +1176,32 @@ def delete_student_biometrics(student_id: str, actor_username: str = None) -> di
         conn.execute("BEGIN IMMEDIATE")
         cur = conn.cursor()
         _ensure_students_table(cur)
+
         cur.execute("SELECT student_id FROM students WHERE student_id = ?", (sid,))
         if cur.fetchone() is None:
             conn.rollback()
             return {"success": False, "message": f"Student '{sid}' not found."}
-        cur.execute("UPDATE students SET consent_status = 'inactive' WHERE student_id = ?", (sid,))
+
         cur.execute(
-            "UPDATE student_academic_profiles SET consent_status = 'inactive', account_status = 'biometric_removed', photo_path = NULL, updated_at = ? WHERE student_id = ?",
+            "UPDATE students SET consent_status = 'inactive' WHERE student_id = ?",
+            (sid,),
+        )
+        cur.execute(
+            """
+            UPDATE student_academic_profiles
+            SET consent_status = 'inactive',
+                account_status = 'biometric_removed',
+                photo_path = NULL,
+                updated_at = ?
+            WHERE student_id = ?
+            """,
             (datetime.now().strftime("%Y-%m-%d %H:%M:%S"), sid),
         )
-        _log_enrollment_audit(cur, "BIOMETRICS_DELETED", sid, actor_username or "admin", "retention_cleanup")
+        _log_enrollment_audit(
+            cur, "BIOMETRICS_DELETED", sid, actor_username or "admin", "retention_cleanup"
+        )
         conn.commit()
+
     except sqlite3.Error as exc:
         if conn is not None:
             try:
@@ -1136,25 +1214,39 @@ def delete_student_biometrics(student_id: str, actor_username: str = None) -> di
             conn.close()
 
     removed = []
+    failed_files = []
+
     for path in (
         os.path.join(EMBEDDING_DIR, f"{sid}.npy"),
         os.path.join(EMBEDDING_DIR, f"{sid}_angles.npy"),
         os.path.join(_resolve_photo_dir(), f"{sid}.jpg"),
     ):
-        if os.path.exists(path):
+        if os.path.lexists(path):
             try:
                 os.remove(path)
                 removed.append(os.path.basename(path))
-            except OSError:
-                pass
+            except OSError as exc:
+                failed_files.append(f"{os.path.basename(path)}: {exc}")
+
+    if failed_files:
+        return {
+            "success": False,
+            "student_id": sid,
+            "removed_files": removed,
+            "failed_files": failed_files,
+            "message": (
+                f"Student '{sid}' is inactive and biometric matching is disabled, "
+                "but some biometric files remain. Resolve file permissions and retry cleanup."
+            ),
+        }
 
     return {
         "success": True,
         "student_id": sid,
         "removed_files": removed,
+        "failed_files": [],
         "message": f"Biometric embedding and photo removed for '{sid}'; attendance history preserved.",
     }
-
 
 def get_student_directory(
     department: str = None,
