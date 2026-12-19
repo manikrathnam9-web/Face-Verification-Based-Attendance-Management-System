@@ -4,6 +4,7 @@ import sqlite3
 from datetime import datetime
 
 import app.attendance as attendance
+from app.demo_mode import demo_write_guard
 
 CODE_PATTERN = re.compile(r"^[A-Za-z0-9_-]{2,32}$")
 
@@ -11,7 +12,7 @@ CODE_PATTERN = re.compile(r"^[A-Za-z0-9_-]{2,32}$")
 def _require_admin(actor_role: str) -> dict | None:
     if str(actor_role or "").strip().lower() != "admin":
         return {"success": False, "message": "Access denied: Administrator privileges required."}
-    return None
+    return demo_write_guard("academic infrastructure modification")
 
 
 def _now() -> str:

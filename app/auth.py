@@ -96,6 +96,30 @@ def get_required_credentials() -> tuple[str, str]:
     return admin_pw.strip(), kiosk_pw.strip()
 
 
+def get_demo_credentials() -> dict:
+    """
+    Reads public demo usernames and passwords exclusively from environment variables.
+    Used ONLY when PUBLIC_DEMO_MODE=true; strictly separated from local production credentials.
+    """
+    demo_admin_user = os.getenv("DEMO_ADMIN_USERNAME", "demo_admin").strip().lower() or "demo_admin"
+    demo_admin_pw = str(os.getenv("DEMO_ADMIN_PASSWORD") or "").strip()
+    demo_fac_user = os.getenv("DEMO_FACULTY_USERNAME", "demo_faculty").strip().lower() or "demo_faculty"
+    demo_fac_pw = str(os.getenv("DEMO_FACULTY_PASSWORD") or "").strip()
+    demo_stu_user = os.getenv("DEMO_STUDENT_USERNAME", "demo_student").strip().lower() or "demo_student"
+    demo_stu_pw = str(os.getenv("DEMO_STUDENT_PASSWORD") or "").strip()
+
+    if not demo_admin_pw:
+        raise AuthenticationConfigurationError(
+            "Public Demo Configuration Error: Missing required 'DEMO_ADMIN_PASSWORD' environment variable."
+        )
+
+    return {
+        "admin": (demo_admin_user, demo_admin_pw),
+        "faculty": (demo_fac_user, demo_fac_pw),
+        "student": (demo_stu_user, demo_stu_pw),
+    }
+
+
 # Security and Session Configuration from Environment
 DEFAULT_SESSION_TIMEOUT_MINUTES = int(os.getenv("SESSION_TIMEOUT_MINUTES", "30"))
 SHOW_EVAL_CREDENTIALS = os.getenv("SHOW_EVAL_CREDENTIALS", "false").strip().lower() in ("true", "1", "yes")
@@ -369,30 +393,41 @@ def _sync_env_bootstrap_account(
 
 
 def init_auth_db():
-    """Initializes the users table and seeds or synchronizes accounts exclusively from environment variables."""
-    admin_password, kiosk_password = get_required_credentials()
-
+    """
+    Initializes the users table and seeds or synchronizes accounts exclusively from environment variables.
+    Strictly separates local production accounts (PUBLIC_DEMO_MODE=false) from public demo accounts (PUBLIC_DEMO_MODE=true).
+    """
     conn = get_db_connection()
     try:
         cur = conn.cursor()
         _ensure_users_schema(cur)
-
         created_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        _sync_env_bootstrap_account(cur, ADMIN_USERNAME, admin_password, "admin", "KPRIT Administrator", created_at)
-        _sync_env_bootstrap_account(cur, KIOSK_USERNAME, kiosk_password, "kiosk", "Campus Attendance Kiosk", created_at)
 
         if is_public_demo_mode():
-            demo_fac_pw = str(os.getenv("DEMO_FACULTY_PASSWORD") or "").strip()
-            demo_stu_pw = str(os.getenv("DEMO_STUDENT_PASSWORD") or "").strip()
-            if demo_fac_pw:
+            demo_creds = get_demo_credentials()
+            da_user, da_pw = demo_creds["admin"]
+            df_user, df_pw = demo_creds["faculty"]
+            ds_user, ds_pw = demo_creds["student"]
+
+            _sync_env_bootstrap_account(cur, da_user, da_pw, "admin", "Demo Administrator (Read-Only)", created_at)
+            if df_pw:
+                _sync_env_bootstrap_account(cur, df_user, df_pw, "faculty", "Dr. A. Demo (Synthetic)", created_at)
+            if ds_pw:
                 _sync_env_bootstrap_account(
-                    cur, "demo_faculty", demo_fac_pw, "faculty", "Dr. A. Demo (Synthetic)", created_at
-                )
-            if demo_stu_pw:
-                _sync_env_bootstrap_account(
-                    cur, "demo_student", demo_stu_pw, "student", "Aarav Demo (Synthetic)", created_at,
+                    cur, ds_user, ds_pw, "student", "Aarav Demo (Synthetic)", created_at,
                     linked_student_id="DEMO_01",
                 )
+        else:
+            admin_password, kiosk_password = get_required_credentials()
+            admin_u = os.getenv("ADMIN_USERNAME", ADMIN_USERNAME).strip().lower() or "admin"
+            kiosk_u = os.getenv("KIOSK_USERNAME", KIOSK_USERNAME).strip().lower() or "kiosk"
+            _sync_env_bootstrap_account(cur, admin_u, admin_password, "admin", "KPRIT Administrator", created_at)
+            _sync_env_bootstrap_account(cur, kiosk_u, kiosk_password, "kiosk", "Campus Attendance Kiosk", created_at)
+
+            fac_u = os.getenv("FACULTY_USERNAME", "").strip().lower()
+            fac_pw = str(os.getenv("FACULTY_PASSWORD") or "").strip()
+            if fac_u and fac_pw:
+                _sync_env_bootstrap_account(cur, fac_u, fac_pw, "faculty", "KPRIT Faculty Member", created_at)
 
         conn.commit()
     finally:
@@ -704,15 +739,25 @@ def delete_user(username: str, actor_role: str = "admin") -> dict:
 
 
 def logout(reason: str = None):
-    """Clears authentication session state with optional reason."""
+    """Clears authentication session state, stops active camera workers, and reruns cleanly."""
     uname = st.session_state.get("username")
     role = st.session_state.get("role")
     if uname:
         log_auth_event(uname, "LOGOUT", role=role, details=reason or "User signed out")
+    try:
+        from app.camera_worker import worker_registry
+        worker_registry.stop_all()
+    except Exception:
+        pass
     st.session_state["authenticated"] = False
     st.session_state["username"] = None
     st.session_state["role"] = None
     st.session_state["full_name"] = None
+    st.session_state["camera_active"] = False
+    st.session_state.pop("active_classroom_session_id", None)
+    st.session_state.pop("ses_cam_preview", None)
+    st.session_state.pop("ses_cam_test_msg", None)
+    st.session_state.pop("admin_cam_preview", None)
     st.session_state.pop("linked_student_id", None)
     st.session_state.pop("session_token", None)
     st.session_state.pop("login_time", None)
@@ -1690,6 +1735,7 @@ def render_login_screen():
             </div>
             """)
 
+        login_succeeded = False
         with st.form("login_form", clear_on_submit=False):
             render_html("""
             <div style="margin-bottom: 1.35rem;">
@@ -1701,7 +1747,7 @@ def render_login_screen():
 
             username_input = st.text_input(
                 "Username / Station ID",
-                placeholder="Enter username (e.g. admin, faculty, kiosk)",
+                placeholder="Enter username (e.g. admin, kiosk, faculty)" if not is_public_demo_mode() else "Enter demo username (demo_admin, demo_faculty, demo_student)",
                 key="login_username"
             ).strip()
 
@@ -1736,8 +1782,7 @@ def render_login_screen():
                                 st.session_state["login_time"] = now_ts
                                 st.session_state["last_activity"] = now_ts
                                 st.session_state.pop("logout_reason", None)
-                                st.success(f"✅ Authentication verified. Welcome, {user_profile['full_name']}!")
-                                st.rerun()
+                                login_succeeded = True
                             else:
                                 lock_after = get_login_lockout_remaining(username_input)
                                 if lock_after > 0:
@@ -1745,15 +1790,37 @@ def render_login_screen():
                                 else:
                                     st.error("❌ Invalid credentials. Please verify your Station ID and password.")
 
-        # Clean Evaluation Credentials Section
-        if SHOW_EVAL_CREDENTIALS:
-            safe_admin = html.escape(ADMIN_USERNAME)
-            safe_kiosk = html.escape(KIOSK_USERNAME)
+        if login_succeeded:
+            st.rerun()
+
+        # Clean Environment Status / Evaluation Credentials Section
+        if is_public_demo_mode():
+            d_adm = html.escape(os.getenv("DEMO_ADMIN_USERNAME", "demo_admin"))
+            d_fac = html.escape(os.getenv("DEMO_FACULTY_USERNAME", "demo_faculty"))
+            d_stu = html.escape(os.getenv("DEMO_STUDENT_USERNAME", "demo_student"))
             render_html(f"""
             <div class="eval-box">
-                <div class="eval-title">🔑 Evaluation Access Credentials</div>
+                <div class="eval-title">🌐 Public Portfolio Demo (Read-Only Synthetic Sandbox)</div>
                 <div class="eval-row">
-                    <span class="eval-role">Administrator / Faculty:</span>
+                    <span class="eval-role">Demo Admin / Faculty / Student:</span>
+                    <div><span class="eval-badge">{d_adm}</span> <span class="eval-badge">{d_fac}</span> <span class="eval-badge">{d_stu}</span></div>
+                </div>
+                <div style="font-size:0.74rem; color:#94a3b8; margin-top:6px;">
+                    Passwords are managed via Render environment secrets; enrollment &amp; DB writes are disabled.
+                </div>
+            </div>
+            <div class="security-footer">
+                🔒 256-Bit TLS 1.3 Encryption • 100,000-Iteration PBKDF2-SHA256 • ArcFace 512-D
+            </div>
+            """)
+        elif SHOW_EVAL_CREDENTIALS:
+            safe_admin = html.escape(os.getenv("ADMIN_USERNAME", ADMIN_USERNAME))
+            safe_kiosk = html.escape(os.getenv("KIOSK_USERNAME", KIOSK_USERNAME))
+            render_html(f"""
+            <div class="eval-box">
+                <div class="eval-title">🔑 Local Evaluation Usernames (.env Passwords)</div>
+                <div class="eval-row">
+                    <span class="eval-role">Administrator:</span>
                     <div><span class="eval-badge">{safe_admin}</span> <span style="color:#64748b;">/</span> <span class="eval-badge">••••••••</span></div>
                 </div>
                 <div class="eval-row" style="margin-bottom: 0;">
@@ -1768,7 +1835,7 @@ def render_login_screen():
         else:
             render_html("""
             <div class="eval-box" style="text-align: center; color: #94a3b8; font-size: 0.8rem; padding: 0.85rem 1rem;">
-                🛡️ Production Instance: Credentials managed via institutional security policy.
+                🛡️ Local Institutional Terminal: Sign in with your <code>.env</code> (<code>admin</code> / <code>kiosk</code>) or RBAC credentials.
             </div>
             <div class="security-footer">
                 🔒 256-Bit TLS 1.3 Encryption • 100,000-Iteration PBKDF2-SHA256 • ArcFace 512-D

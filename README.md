@@ -162,10 +162,21 @@ InsightFace `buffalo_l` models initialize automatically on first inference into 
 | **Standalone HTTPS Server** | `.\.venv\Scripts\python.exe run_https.py` | Generates local TLS certs in `certs/` if missing |
 | **Interactive CLI Menu** | `.\.venv\Scripts\python.exe main.py` | Enroll, 1:1 verify, live kiosk, export |
 
-### Webcam Permissions, Default Passwords & Clean Shutdown
+### Webcam Permissions, Credential Matrix & Rotation
+| Environment | Role | Username | Password Source |
+| :--- | :--- | :--- | :--- |
+| **Local** | Administrator | `ADMIN_USERNAME` (default `admin`) | Local `.env` (`ADMIN_PASSWORD`) |
+| **Local** | Kiosk Operator | `KIOSK_USERNAME` (default `kiosk`) | Local `.env` (`KIOSK_PASSWORD`) |
+| **Local** | Faculty | `FACULTY_USERNAME` (optional) or Admin-created | Local `.env` (`FACULTY_PASSWORD`) or RBAC UI |
+| **Local** | Student | Provisioned by Admin | Admin **User & RBAC Management** |
+| **Public Demo** | Demo Admin (Read-Only) | `DEMO_ADMIN_USERNAME` (`demo_admin`) | Render Environment (`DEMO_ADMIN_PASSWORD`) |
+| **Public Demo** | Demo Faculty | `DEMO_FACULTY_USERNAME` (`demo_faculty`) | Render Environment (`DEMO_FACULTY_PASSWORD`) |
+| **Public Demo** | Demo Student | `DEMO_STUDENT_USERNAME` (`demo_student`) | Render Environment (`DEMO_STUDENT_PASSWORD`) |
+
+- **Public Demo Login:** On `https://kprit-smart-attendance-demo.onrender.com`, `PUBLIC_DEMO_MODE=true` isolates onto `demo_attendance.db` with synthetic records (`DEMO_01`–`DEMO_03`) and read-only write guards (`demo_write_guard`); local production credentials are rejected.
+- **Credential Rotation:** Update `ADMIN_PASSWORD` / `KIOSK_PASSWORD` in `.env` (or `DEMO_*_PASSWORD` in Render) and restart; `init_auth_db()` re-hashes only when the password changes. Rotate RBAC faculty/student passwords anytime under **Student Management -> User & RBAC Management**.
 - **Browser Local HTTPS Warning:** Click **Advanced -> Proceed to localhost (unsafe)** when opening self-signed `https://localhost:8501`.
 - **Windows Camera Privacy:** Ensure **Settings -> Privacy & security -> Camera -> Let desktop apps access your camera** is enabled and close other video apps (Teams/Zoom/Camera) before starting streams.
-- **Password Rotation:** Change placeholder `ADMIN_PASSWORD` / `KIOSK_PASSWORD` values in `.env` before first run and rotate user passwords via **User & RBAC Management**.
 - **Clean Shutdown:** Click **Stop Camera** (or **Close Session**) in the dashboard, then press `Ctrl+C` in the terminal. See [RUN_LOCALLY.md](RUN_LOCALLY.md) for full troubleshooting.
 
 ---

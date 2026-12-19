@@ -93,13 +93,14 @@ def seed_synthetic_demo_dataset(db_path: str) -> None:
             """,
             ("CR_DEMO_101", "Demo Smart Classroom 101", "Demo Block", "1st Floor", "CSE", "CSE-DS", "A", "CAM_DEMO_101", now_ts, now_ts),
         )
+        demo_fac_user = os.getenv("DEMO_FACULTY_USERNAME", "demo_faculty").strip().lower() or "demo_faculty"
         cur.execute(
             """
             INSERT OR IGNORE INTO faculty (
                 faculty_id, full_name, email, department, designation, linked_username, is_active, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, 'demo_faculty', 1, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)
             """,
-            ("FAC_DEMO_01", "Dr. A. Demo (Synthetic)", "faculty.demo@example.invalid", "CSE-DS", "Professor", now_ts, now_ts),
+            ("FAC_DEMO_01", "Dr. A. Demo (Synthetic)", "faculty.demo@example.invalid", "CSE-DS", "Professor", demo_fac_user, now_ts, now_ts),
         )
         cur.execute(
             """

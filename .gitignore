@@ -10,6 +10,7 @@ env/
 .env
 .env.*
 !.env.example
+!.env.demo.example
 .streamlit/secrets.toml
 
 # Biometric data and private student records

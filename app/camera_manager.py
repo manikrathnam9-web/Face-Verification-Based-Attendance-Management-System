@@ -7,6 +7,7 @@ from urllib.parse import quote, urlsplit, urlunsplit
 import cv2
 
 import app.attendance as attendance
+from app.demo_mode import demo_write_guard
 
 CAMERA_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{2,32}$")
 VALID_USB_TYPES = ("BUILTIN_WEBCAM", "USB_WEBCAM", "USB")
@@ -155,6 +156,9 @@ def register_camera(
 ) -> dict:
     if str(actor_role or "").strip().lower() != "admin":
         return {"success": False, "message": "Access denied: Administrator privileges required."}
+    demo_blocked = demo_write_guard("camera registration")
+    if demo_blocked is not None:
+        return demo_blocked
 
     ok, msg = validate_camera_payload(
         camera_id, camera_name, source_type, device_index, stream_url, env_secret_key, classroom_id=classroom_id
@@ -270,6 +274,9 @@ def assign_camera_to_classroom(camera_id: str, classroom_id: str, set_active: bo
     """Bind a registered camera to an authorized classroom (supports 1:many cameras per classroom)."""
     if str(actor_role or "").strip().lower() != "admin":
         return {"success": False, "message": "Access denied: Administrator privileges required."}
+    demo_blocked = demo_write_guard("camera classroom assignment")
+    if demo_blocked is not None:
+        return demo_blocked
     cid = _clean(camera_id).upper()
     cls_id = _clean(classroom_id).upper() or None
     if not cid:
@@ -306,6 +313,9 @@ def assign_camera_to_classroom(camera_id: str, classroom_id: str, set_active: bo
 def set_camera_active(camera_id: str, is_active: bool, actor_role: str = "admin") -> dict:
     if str(actor_role or "").strip().lower() != "admin":
         return {"success": False, "message": "Access denied: Administrator privileges required."}
+    demo_blocked = demo_write_guard("camera status change")
+    if demo_blocked is not None:
+        return demo_blocked
     cid = _clean(camera_id).upper()
     attendance.create_database()
     conn = attendance.get_connection()

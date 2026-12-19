@@ -17,11 +17,15 @@ services:
         value: "false"
       - key: SESSION_TIMEOUT_MINUTES
         value: "20"
-      - key: ADMIN_PASSWORD
-        generateValue: true
-      - key: KIOSK_PASSWORD
-        generateValue: true
+      - key: DEMO_ADMIN_USERNAME
+        value: "demo_admin"
+      - key: DEMO_ADMIN_PASSWORD
+        sync: false
+      - key: DEMO_FACULTY_USERNAME
+        value: "demo_faculty"
       - key: DEMO_FACULTY_PASSWORD
         sync: false
+      - key: DEMO_STUDENT_USERNAME
+        value: "demo_student"
       - key: DEMO_STUDENT_PASSWORD
         sync: false
